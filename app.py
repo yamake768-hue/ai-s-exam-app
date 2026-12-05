@@ -2,6 +2,7 @@ import streamlit as st
 import json
 import os
 import glob
+import requests
 
 # --- ページ設定 ---
 st.set_page_config(page_title="AI実装検定S級 実装対策アプリ", layout="wide")
@@ -82,27 +83,106 @@ st.markdown(
 
 QUESTIONS_DIR = "questions"
 PROGRESS_FILE = "progress_s.json"
+GIST_FILENAME = "progress_s.json"
+
+
+# --- GitHub Gist 設定の取得 ---
+def get_gist_config():
+    """Streamlit Secrets から GITHUB_TOKEN と GIST_ID を取得する"""
+    try:
+        token = st.secrets.get("GITHUB_TOKEN", "")
+        gist_id = st.secrets.get("GIST_ID", "")
+        if token and gist_id:
+            return str(token).strip(), str(gist_id).strip()
+    except Exception:
+        pass
+    return None, None
+
+
+def _parse_progress_dict(data):
+    if not isinstance(data, dict):
+        data = {}
+    return {
+        "review_marks": set(data.get("review_marks", [])),
+        "solved_ids": set(data.get("solved_ids", [])),
+        "last_chapter": data.get("last_chapter"),
+        "last_q_id": data.get("last_q_id"),
+    }
+
+
+def _load_from_gist(token, gist_id):
+    headers = {
+        "Authorization": f"token {token}",
+        "Accept": "application/vnd.github+json",
+    }
+    resp = requests.get(
+        f"https://api.github.com/gists/{gist_id}",
+        headers=headers,
+        timeout=6,
+    )
+    resp.raise_for_status()
+    files = resp.json().get("files", {})
+    file_obj = files.get(GIST_FILENAME)
+    if not file_obj and files:
+        # ファイル名が異なる場合でも先頭ファイルを読むフォールバック
+        file_obj = next(iter(files.values()))
+    if file_obj and file_obj.get("content"):
+        return json.loads(file_obj["content"])
+    return {}
+
+
+def _save_to_gist(token, gist_id, payload):
+    headers = {
+        "Authorization": f"token {token}",
+        "Accept": "application/vnd.github+json",
+    }
+    body = {
+        "files": {
+            GIST_FILENAME: {
+                "content": json.dumps(payload, ensure_ascii=False, indent=2)
+            }
+        }
+    }
+    resp = requests.patch(
+        f"https://api.github.com/gists/{gist_id}",
+        headers=headers,
+        json=body,
+        timeout=6,
+    )
+    resp.raise_for_status()
 
 
 # --- 学習履歴（復習チェック・正答履歴・最後に開いた位置）の読み書き ---
 def load_progress():
+    token, gist_id = get_gist_config()
+    if token and gist_id:
+        try:
+            data = _load_from_gist(token, gist_id)
+            st.session_state.sync_status = "☁️ GitHub Gist 同期中"
+            st.session_state.sync_error = ""
+            return _parse_progress_dict(data)
+        except Exception as e:
+            st.session_state.sync_status = "⚠️ Gist 読込エラー（ローカル使用）"
+            st.session_state.sync_error = str(e)
+    else:
+        st.session_state.sync_status = "💾 ローカル保存モード"
+        st.session_state.sync_error = ""
+
     if os.path.exists(PROGRESS_FILE):
         try:
             with open(PROGRESS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return {
-                    "review_marks": set(data.get("review_marks", [])),
-                    "solved_ids": set(data.get("solved_ids", [])),
-                    "last_chapter": data.get("last_chapter"),
-                    "last_q_id": data.get("last_q_id"),
-                }
+                return _parse_progress_dict(json.load(f))
         except Exception:
             pass
+    return _parse_progress_dict({})
+
+
+def build_progress_payload():
     return {
-        "review_marks": set(),
-        "solved_ids": set(),
-        "last_chapter": None,
-        "last_q_id": None,
+        "review_marks": sorted(list(st.session_state.review_marks)),
+        "solved_ids": sorted(list(st.session_state.solved_ids)),
+        "last_chapter": st.session_state.get("last_chapter"),
+        "last_q_id": st.session_state.get("last_q_id"),
     }
 
 
@@ -112,14 +192,25 @@ def save_progress(last_chapter=None, last_q_id=None):
     if last_q_id is not None:
         st.session_state.last_q_id = last_q_id
 
-    payload = {
-        "review_marks": sorted(list(st.session_state.review_marks)),
-        "solved_ids": sorted(list(st.session_state.solved_ids)),
-        "last_chapter": st.session_state.get("last_chapter"),
-        "last_q_id": st.session_state.get("last_q_id"),
-    }
-    with open(PROGRESS_FILE, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
+    payload = build_progress_payload()
+
+    # ローカルにも念のため保存
+    try:
+        with open(PROGRESS_FILE, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+    # Secrets が設定されていれば GitHub Gist へ自動保存
+    token, gist_id = get_gist_config()
+    if token and gist_id:
+        try:
+            _save_to_gist(token, gist_id, payload)
+            st.session_state.sync_status = "☁️ GitHub Gist 同期中"
+            st.session_state.sync_error = ""
+        except Exception as e:
+            st.session_state.sync_status = "⚠️ Gist 保存エラー"
+            st.session_state.sync_error = str(e)
 
 
 def get_query_param_q():
@@ -192,7 +283,7 @@ if not chapters_data:
 
 chapter_names = list(chapters_data.keys())
 
-# --- セッション状態初期化（URLパラメータ → progress_s.json の順で前回の位置を復元） ---
+# --- セッション状態初期化（URLパラメータ → Gist/ローカル履歴 の順で前回の位置を復元） ---
 if "initialized" not in st.session_state:
     prog = load_progress()
     st.session_state.review_marks = prog["review_marks"]
@@ -211,6 +302,9 @@ if "initialized" not in st.session_state:
 
     st.session_state.selected_chapter = restore_chapter or chapter_names[0]
     st.session_state.pending_restore_qid = restore_qid
+    # 復元直後に無駄な Gist PATCH が走らないよう初期位置を記録
+    if restore_chapter and restore_qid:
+        st.session_state.last_saved_position = (restore_chapter, restore_qid)
     st.session_state.initialized = True
 
 if "selected_chapter" not in st.session_state or st.session_state.selected_chapter not in chapter_names:
@@ -242,6 +336,13 @@ review_all = sum(1 for q in all_q_flat if q["id"] in st.session_state.review_mar
 st.sidebar.metric("全章の完答数", f"{solved_all} / {total_all} 問")
 st.sidebar.progress(solved_all / total_all if total_all else 0.0)
 st.sidebar.caption(f"要復習チェック数: {review_all} 問")
+
+# 同期ステータス表示
+sync_status = st.session_state.get("sync_status", "💾 ローカル保存モード")
+st.sidebar.caption(f"保存先: {sync_status}")
+if st.session_state.get("sync_error"):
+    st.sidebar.error(f"同期詳細: {st.session_state.sync_error}")
+
 st.sidebar.divider()
 
 # フィルタ設定
@@ -264,9 +365,22 @@ imp_filter = st.sidebar.selectbox(
 )
 
 st.sidebar.divider()
-if st.sidebar.button("問題データを再読み込み"):
+
+if st.sidebar.button("問題・履歴を再読み込み", use_container_width=True):
     st.cache_data.clear()
+    prog = load_progress()
+    st.session_state.review_marks = prog["review_marks"]
+    st.session_state.solved_ids = prog["solved_ids"]
     st.rerun()
+
+# 念のための手動バックアップダウンロード
+st.sidebar.download_button(
+    label="履歴をJSONバックアップ",
+    data=json.dumps(build_progress_payload(), ensure_ascii=False, indent=2),
+    file_name="progress_s_backup.json",
+    mime="application/json",
+    use_container_width=True,
+)
 
 # --- メイン画面 ---
 st.title("AI実装検定S級 実装穴埋め対策")
@@ -342,22 +456,24 @@ fw = current_q.get("framework", "共通")
 imp = int(current_q.get("importance", 2))
 is_solved = q_id in st.session_state.solved_ids
 
-# 現在位置を自動保存（リロード・再起動時の復帰用）
+# 現在位置を自動保存（リロード・再起動・他端末同期用）
 current_pos = (selected_chapter, q_id)
 if st.session_state.get("last_saved_position") != current_pos:
     save_progress(last_chapter=selected_chapter, last_q_id=q_id)
     set_query_param_q(q_id)
     st.session_state.last_saved_position = current_pos
+else:
+    set_query_param_q(q_id)
 
 st.divider()
 
 # --- ヘッダー（進捗・メタ情報・復習チェック） ---
 col_h1, col_h2, col_h3 = st.columns([2.5, 3.5, 2.0])
 with col_h1:
-    st.markdown(f"**問題 {st.session_state.q_index + 1} / {total_q}** `{q_id}`")
+    st.markdown(f"**問題 {st.session_state.q_index + 1} / {total_q}**　`{q_id}`")
 with col_h2:
     status_badge = "✅ 完答済" if is_solved else "⬜ 未完答"
-    st.markdown(f"**FW:** `{fw}` | **重要度:** `{importance_stars(imp)}` | {status_badge}")
+    st.markdown(f"**FW:** `{fw}`　|　**重要度:** `{importance_stars(imp)}`　|　{status_badge}")
 with col_h3:
     st.checkbox(
         "復習リストに入れる",
