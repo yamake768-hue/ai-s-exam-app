@@ -1,0 +1,305 @@
+{
+  "chapter": "第3章：ResNet / WideResNet",
+  "questions": [
+    {
+      "id": "s03_01",
+      "title": "ResNet（BasicBlock）の残差結合と Projection Shortcut（1×1畳み込み）",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "ResNet-18 / ResNet-34 で用いられる BasicBlock を Keras Functional API で実装したコードである。入力と出力で解像度やチャンネル数が変わる場合のショートカット処理（Projection Shortcut）と、残差結合・活性化関数の位置関係を踏まえ、空欄 [ ア ] 〜 [ エ ] に入る最も適切な記述を選べ。",
+      "context_note": "ResNet は、層が深くなると学習誤差自体が悪化する「劣化問題（Degradation Problem）」を解決するため、写像 H(x) ではなく残差 F(x) = H(x) - x を学習し、出力で F(x) + x を計算します。ストライド2でダウンサンプリングするときやチャンネル数が変化するときは、スキップ側のテンソルにも 1×1 畳み込み（＋BatchNormalization）を適用して形状を揃えます。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef resnet_basic_block(x, filters, strides=(1, 1), use_projection=False):\n    shortcut = x\n\n    # メイン経路（残差関数 F(x)）: 3x3 Conv -> BN -> ReLU -> 3x3 Conv -> BN\n    out = layers.Conv2D(filters, (3, 3), strides=strides, padding='same', use_bias=False)(x)\n    out = layers.BatchNormalization()(out)\n    out = layers.ReLU()(out)\n\n    out = layers.Conv2D(filters, (3, 3), strides=(1, 1), padding='same', use_bias=False)(out)\n    out = layers.BatchNormalization()(out)\n\n    # 形状（縦横サイズまたはチャンネル数）が変わる場合は Projection Shortcut で調整\n    if use_projection:\n        shortcut = layers.Conv2D(\n            filters, ([ ア ], [ ア ]), strides=[ イ ], padding='same', use_bias=False\n        )(shortcut)\n        shortcut = layers.BatchNormalization()(shortcut)\n\n    # 残差結合: F(x) + x の要素加算を行い、その直後に ReLU を適用（ResNet v1）\n    out = layers.[ ウ ]()([out, shortcut])\n    out = layers.[ エ ]()(out)\n    return out",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Projection Shortcut で解像度とチャンネル数を合わせるためのカーネルサイズ",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "5"
+          ],
+          "answer": "1",
+          "explanation": "ResNet の Projection Shortcut（原論文の Option B）では、計算量を抑えつつチャンネル数とストライドによる空間サイズを一致させるため、`1×1` 畳み込みを使用します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "ダウンサンプリング時にショートカット側へ指定する strides",
+          "options": [
+            "(1, 1)",
+            "strides",
+            "(2, 2)",
+            "None"
+          ],
+          "answer": "strides",
+          "explanation": "メイン経路の1層目と同じ `strides` をショートカット側の 1×1 畳み込みにも指定することで、縦横サイズを完全に一致させ、直後の要素加算を可能にします。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "メイン経路の出力 out とショートカット shortcut を結合する Keras レイヤー",
+          "options": [
+            "Add",
+            "Concatenate",
+            "Multiply",
+            "Dot"
+          ],
+          "answer": "Add",
+          "explanation": "ResNet の残差結合は H(x) = F(x) + x という「要素ごとの加算」であるため `layers.Add()` を用います。チャンネル連結の `Concatenate`（GoogLeNet / DenseNet）と明確に区別しましょう。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "ResNet v1（Post-activation）において残差結合の直後に配置される活性化層",
+          "options": [
+            "ReLU",
+            "Softmax",
+            "BatchNormalization",
+            "Dropout"
+          ],
+          "answer": "ReLU",
+          "explanation": "オリジナルの ResNet（v1）では、2層目の Conv→BN の直後には ReLU を置かず、ショートカットとの `Add()` の直後に `ReLU()` を適用します。"
+        }
+      ],
+      "overall_explanation": "ResNet の基本構造で最頻出なのは、①残差結合が `Concatenate` ではなく `Add` であること、②サイズ・チャンネル変化時の `1×1 Conv (strides=strides)` による Projection Shortcut、③ResNet v1 では2層目 BN のあと `Add` してから `ReLU` を掛ける順序、の3点です。"
+    },
+    {
+      "id": "s03_02",
+      "title": "ResNet-50/101/152 の Bottleneck ブロックと4倍チャンネル拡張",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "ResNet-50 以上の深いモデルで採用されている Bottleneck ブロックを Keras Functional API で実装したコードである。1×1 → 3×3 → 1×1 の役割とチャンネル数の拡張倍率（expansion）に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "ResNet-50/101/152 では、3×3 を2層重ねる BasicBlock の代わりに、1×1（次元削減）→ 3×3（特徴抽出）→ 1×1（次元復元）の3層構造「Bottleneck ブロック」を採用します。最後の 1×1 畳み込みでチャンネル数を基準幅 filters の 4倍に拡張します（例：64 → 64 → 256）。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef resnet_bottleneck_block(x, filters, strides=(1, 1), conv_shortcut=False):\n    # 例: conv2_x では filters=64 -> 最終出力チャンネルは 256 (filters * 4)\n    expansion = [ ア ]\n\n    if conv_shortcut:\n        shortcut = layers.Conv2D(\n            filters * expansion, (1, 1), strides=strides, use_bias=False\n        )(x)\n        shortcut = layers.BatchNormalization()(shortcut)\n    else:\n        shortcut = x\n\n    # 1層目: 1x1 畳み込みでチャンネル数を filters に圧縮（次元削減）\n    out = layers.Conv2D(filters, ([ イ ], [ イ ]), strides=(1, 1), use_bias=False)(x)\n    out = layers.BatchNormalization()(out)\n    out = layers.ReLU()(out)\n\n    # 2層目: 圧縮されたチャンネル上で 3x3 畳み込みを実行（v1.5 方式でここに strides を適用）\n    out = layers.Conv2D(filters, (3, 3), strides=strides, padding='same', use_bias=False)(out)\n    out = layers.BatchNormalization()(out)\n    out = layers.ReLU()(out)\n\n    # 3層目: 1x1 畳み込みでチャンネル数を filters * 4 に復元（拡張）\n    out = layers.Conv2D([ ウ ], (1, 1), strides=(1, 1), use_bias=False)(out)\n    out = layers.BatchNormalization()(out)\n\n    # 残差加算の直後に ReLU\n    out = layers.Add()([out, shortcut])\n    out = layers.ReLU()(out)\n    return out\n\n# ResNet-50 の Stage 2 (conv2_x: filters=64) から Stage 5 (conv5_x: filters=512) を抜けた\n# 最終的な特徴マップのチャンネル数は [ エ ] になる",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Bottleneck ブロックの最終 1×1 畳み込みで掛けるチャンネル拡張倍率（expansion）",
+          "options": [
+            "2",
+            "3",
+            "4",
+            "8"
+          ],
+          "answer": "4",
+          "explanation": "ResNet の Bottleneck ブロックでは、1層目と2層目を `filters`（64, 128, 256, 512）に絞り、3層目の 1×1 畳み込みで 4倍（256, 512, 1024, 2048）に復元します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Bottleneck 1層目で次元削減を行うカーネルサイズ",
+          "options": [
+            "1",
+            "3",
+            "5",
+            "7"
+          ],
+          "answer": "1",
+          "explanation": "Bottleneck は「1×1（圧縮）→ 3×3（空間畳み込み）→ 1×1（復元）」の3層で構成されます。入力チャンネル（例：256）を一度 64 に絞ってから 3×3 畳み込みを行うことで計算量を大幅に削減します。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Bottleneck 3層目の 1×1 畳み込みに指定する出力チャンネル数",
+          "options": [
+            "filters",
+            "filters * 2",
+            "filters * expansion",
+            "filters // expansion"
+          ],
+          "answer": "filters * expansion",
+          "explanation": "3層目の 1×1 畳み込みでチャンネル数を `filters * 4`（`filters * expansion`）へ戻すことで、`shortcut` のチャンネル数と一致させて加算できるようになります。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "ResNet-50 の最終ステージ（conv5_x: filters=512）出力時のチャンネル数",
+          "options": [
+            "512",
+            "1024",
+            "2048",
+            "4096"
+          ],
+          "answer": "2048",
+          "explanation": "conv5_x の基準幅は `512` であり、4倍拡張により最終出力チャンネル数は `512 × 4 = 2048` になります（ResNet-18/34 の BasicBlock では 512 のままです）。"
+        }
+      ],
+      "overall_explanation": "ResNet-50 のステージ構成（conv2_x: 3ブロック, conv3_x: 4ブロック, conv4_x: 6ブロック, conv5_x: 3ブロック → 1 + (3+4+6+3)×3 + 1 = 50層）と、Bottleneck の `1×1 -> 3×3 -> 1×1 (4倍拡張)` はS級の最重要論点です。なお、Keras 公式実装（`ResNet50`）では v1 原論文通り1層目の 1×1 にストライド2を置く実装と、torchvision のように2層目の 3×3 に置く v1.5 実装の両方がありますが、3層構造と4倍拡張は共通です。"
+    },
+    {
+      "id": "s03_03",
+      "title": "ResNet v2 の Pre-activation（BN → ReLU → Conv）と Stem・分類ヘッド構造",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "ResNet v2（Identity Mappings in Deep Residual Networks）で提案された Pre-activation 残差ブロックおよび ResNet の Stem・分類ヘッドの Keras 実装である。v1（Post-activation）との処理順序の決定的な違いを踏まえ、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "ResNet v2 では「BN → ReLU → Conv」の順に並べ替える Pre-activation を導入しました。これにより、残差加算 `Add([x, shortcut])` の直後に ReLU が入らなくなり、順伝播・逆伝播のどちらもスキップ接続を一切の非線形変換なしに素通りできるようになります。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef resnet_v2_preact_block(x, filters, strides=(1, 1), conv_shortcut=False):\n    # Pre-activation: 畳み込みの「前」に BN -> ReLU を実行する\n    preact = layers.[ ア ]()(x)\n    preact = layers.ReLU()(preact)\n\n    if conv_shortcut:\n        shortcut = layers.Conv2D(filters * 4, (1, 1), strides=strides)(preact)\n    else:\n        shortcut = layers.MaxPooling2D(1, strides=strides)(x) if strides != (1, 1) else x\n\n    out = layers.Conv2D(filters, (1, 1), strides=(1, 1), use_bias=False)(preact)\n    out = layers.BatchNormalization()(out)\n    out = layers.ReLU()(out)\n    out = layers.Conv2D(filters, (3, 3), strides=strides, padding='same', use_bias=False)(out)\n    out = layers.BatchNormalization()(out)\n    out = layers.ReLU()(out)\n    out = layers.Conv2D(filters * 4, (1, 1), strides=(1, 1))(out)\n\n    # Pre-activation では加算の直後に ReLU を挟まない（クリーンな恒等写像パス）\n    out = layers.[ イ ]()([shortcut, out])\n    return out\n\ndef resnet_stem_and_head(inputs, num_classes=1000):\n    # ResNet 共通の Stem: 7x7 Conv (stride=2) -> 3x3 MaxPool (stride=2)\n    x = layers.Conv2D(64, ([ ウ ], [ ウ ]), strides=(2, 2), padding='same')(inputs)\n    x = layers.MaxPooling2D((3, 3), strides=(2, 2), padding='same')(x)\n    # （中略: Stage 2〜5 の残差ブロック群を通過し、v2 では最後に BN -> ReLU を適用）\n    x = layers.BatchNormalization()(x)\n    x = layers.ReLU()(x)\n    # 最終分類ヘッド: GlobalAveragePooling2D -> Dense(num_classes)\n    x = layers.[ エ ]()(x)\n    outputs = layers.Dense(num_classes, activation='softmax')(x)\n    return outputs",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Pre-activation の先頭で ReLU の直前に適用する正規化層",
+          "options": [
+            "BatchNormalization",
+            "LayerNormalization",
+            "Dropout",
+            "Flatten"
+          ],
+          "answer": "BatchNormalization",
+          "explanation": "ResNet v2 の Pre-activation は、各 Conv の直前に `BatchNormalization -> ReLU -> Conv` の順で配置します（v1 の `Conv -> BN -> ReLU` と順序が逆転します）。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "ショートカットと残差出力をそのまま足し合わせる層（直後に活性化なし）",
+          "options": [
+            "Add",
+            "Concatenate",
+            "ReLU",
+            "Multiply"
+          ],
+          "answer": "Add",
+          "explanation": "ResNet v2 では `Add()([shortcut, out])` の後に ReLU を置かずにそのまま次のブロックへ渡すことで、層数が 1000 層を超えても勾配が直接入力層まで届くようになります。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "ResNet の Stem（最初の畳み込み層）で使われるカーネルサイズ",
+          "options": [
+            "3",
+            "5",
+            "7",
+            "11"
+          ],
+          "answer": "7",
+          "explanation": "ImageNet 版 ResNet の Stem は `7×7 Conv (64ch, stride=2)` → `3×3 MaxPool (stride=2)` で 224×224 を一気に 56×56 へ縮小します（GoogLeNet の Stem と同じ構成です）。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "最終特徴マップ (7, 7, 2048) を (2048,) に圧縮して出力層へ繋ぐ層",
+          "options": [
+            "Flatten",
+            "GlobalAveragePooling2D",
+            "MaxPooling2D",
+            "AveragePooling2D"
+          ],
+          "answer": "GlobalAveragePooling2D",
+          "explanation": "ResNet の分類ヘッドは VGG のような Flatten + 4096×2 の全結合層を持たず、`GlobalAveragePooling2D()` → `Dense(1000, activation='softmax')` のみで構成されます。"
+        }
+      ],
+      "overall_explanation": "ResNet v1（Post-activation：`Conv -> BN -> ReLU`、加算後に ReLU）と ResNet v2（Pre-activation：`BN -> ReLU -> Conv`、加算後はそのまま）の違いは、次の WideResNet や DenseNet の設計（いずれも `BN -> ReLU -> Conv` を採用）にも直結する超重要ポイントです。"
+    },
+    {
+      "id": "s03_04",
+      "title": "PyTorch（torchvision方式）による ResNet Bottleneck クラスの実装",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch の公式実装（torchvision.models.resnet）に準拠した Bottleneck ブロックのクラス定義である。`downsample` の役割、各層のチャンネル接続、および `forward` 内の残差加算の処理に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "torchvision の `Bottleneck` クラスでは、クラス属性 `expansion = 4` を持ち、第3畳み込みの出力チャンネルを `planes * self.expansion` とします。また、入力と出力の形状が異なるときだけコンストラクタ引数 `downsample` に `Sequential(Conv2d(1x1), BatchNorm2d)` が渡されます。",
+      "code_snippet": "import torch.nn as nn\n\nclass Bottleneck(nn.Module):\n    expansion = 4\n\n    def __init__(self, inplanes, planes, stride=1, downsample=None):\n        super().__init__()\n        # 1x1 畳み込み（次元削減）\n        self.conv1 = nn.Conv2d(inplanes, planes, kernel_size=1, bias=False)\n        self.bn1 = nn.BatchNorm2d(planes)\n        # 3x3 畳み込み（ここで stride を適用してダウンサンプリング）\n        self.conv2 = nn.Conv2d(\n            planes, planes, kernel_size=3, stride=stride, padding=[ ア ], bias=False\n        )\n        self.bn2 = nn.BatchNorm2d(planes)\n        # 1x1 畳み込み（チャンネルを 4倍 に拡張）\n        self.conv3 = nn.Conv2d(planes, [ イ ], kernel_size=1, bias=False)\n        self.bn3 = nn.BatchNorm2d([ イ ])\n        self.relu = nn.ReLU(inplace=True)\n        self.downsample = downsample\n\n    def forward(self, x):\n        identity = x\n\n        out = self.relu(self.bn1(self.conv1(x)))\n        out = self.relu(self.bn2(self.conv2(out)))\n        out = self.bn3(self.conv3(out))\n\n        if self.downsample is not None:\n            identity = [ ウ ]\n\n        out = [ エ ]\n        out = self.relu(out)\n        return out",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "conv2（kernel_size=3）で空間サイズを正しく保つ（または正確に半減させる）ための padding 値",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "answer": "1",
+          "explanation": "`kernel_size=3` に対して `padding=1` を指定することで、`stride=1` ならサイズ維持、`stride=2` ならちょうど半分（例：56 → (56+2-3)//2 + 1 = 28）になります。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "conv3 および bn3 に指定する出力チャンネル数",
+          "options": [
+            "planes",
+            "inplanes",
+            "planes * self.expansion",
+            "inplanes * self.expansion"
+          ],
+          "answer": "planes * self.expansion",
+          "explanation": "Bottleneck ブロックの最終出力チャンネル数は基準チャンネル `planes` の `expansion` 倍（4倍）である `planes * self.expansion` です。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "self.downsample が設定されているときにスキップ側の形状を合わせる処理",
+          "options": [
+            "self.downsample(x)",
+            "self.downsample(out)",
+            "self.conv1(x)",
+            "self.relu(x)"
+          ],
+          "answer": "self.downsample(x)",
+          "explanation": "スキップ接続はブロックの元の入力 `x`（`identity`）を変換して出力 `out` と形状を合わせる必要があるため、`self.downsample(x)` を計算します。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "メイン経路の出力 out とスキップ側の identity を結合する演算",
+          "options": [
+            "out + identity",
+            "out * identity",
+            "torch.cat([out, identity], dim=1)",
+            "out - identity"
+          ],
+          "answer": "out + identity",
+          "explanation": "ResNet の残差結合は要素ごとの加算 `out + identity`（またはインプレース演算 `out += identity`）です。なお、この加算の後に `self.relu(out)` が実行されます。"
+        }
+      ],
+      "overall_explanation": "PyTorch の `torchvision` における ResNet 実装は、S級だけでなく実務や他モデルのテンプレートとしても最も参照されるコードです。`self.downsample(x)` の条件分岐と `out + identity` の位置（`bn3` の後、`relu` の前）を正確に読めるようにしておきましょう。"
+    },
+    {
+      "id": "s03_05",
+      "title": "WideResNet（WRN-N-k）の幅拡張（k倍）とブロック内 Dropout の配置",
+      "framework": "PyTorch",
+      "importance": 2,
+      "question": "WideResNet（WRN）の基本ブロックを PyTorch で実装したコードである。従来の ResNet が深さを追求したことによる「特徴再利用の低下」や計算効率の課題を解決するため、幅（チャンネル数）を k 倍に広げつつ過学習を抑える設計を踏まえ、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "WideResNet（WRN-n-k）は、深さ n を抑える代わりにチャンネル幅を k 倍（widen factor k）に広げたモデルです。Bottleneck ではなく 3×3 畳み込み2層の BasicBlock（B(3,3)）＋ Pre-activation（BN → ReLU → Conv）をベースとし、2つの 3×3 畳み込み層の「間」に Dropout を挿入して正則化します。",
+      "code_snippet": "import torch.nn as nn\nimport torch.nn.functional as F\n\nclass WideBasicBlock(nn.Module):\n    def __init__(self, in_planes, out_planes, stride=1, drop_rate=0.3):\n        super().__init__()\n        # Pre-activation 構造: BN -> ReLU -> Conv(3x3)\n        self.bn1 = nn.BatchNorm2d(in_planes)\n        self.conv1 = nn.Conv2d(in_planes, out_planes, kernel_size=[ ア ], stride=stride, padding=1, bias=False)\n        # WideResNet 特有の正則化: 2つの 3x3 畳み込み層の間に配置\n        self.dropout = nn.[ イ ](p=drop_rate)\n        self.bn2 = nn.BatchNorm2d(out_planes)\n        self.conv2 = nn.Conv2d(out_planes, out_planes, kernel_size=[ ア ], stride=1, padding=1, bias=False)\n\n        self.equal_in_out = (in_planes == out_planes and stride == 1)\n        self.conv_shortcut = None if self.equal_in_out else nn.Conv2d(\n            in_planes, out_planes, kernel_size=1, stride=stride, padding=0, bias=False\n        )\n\n    def forward(self, x):\n        out = F.relu(self.bn1(x), inplace=True)\n        # 形状変更時は Pre-activation 後の out をショートカット入力に使う\n        shortcut = x if self.equal_in_out else self.conv_shortcut(out)\n        out = self.conv1(out)\n        out = self.[ ウ ](out)\n        out = self.conv2(F.relu(self.bn2(out), inplace=True))\n        return out + shortcut\n\n# 例: CIFAR向け WRN-28-10 の基本チャンネル [16, 16*k, 32*k, 64*k] において\n# 幅倍率 k=10 のとき、最終ステージ（64*k）の出力チャンネル数は [ エ ] になる",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "WideResNet の標準ブロック B(3,3) で2層とも採用されているカーネルサイズ",
+          "options": [
+            "1",
+            "3",
+            "5",
+            "7"
+          ],
+          "answer": "3",
+          "explanation": "WideResNet 論文では Bottleneck（1×1-3×3-1×1）はネットワークを薄くしてしまうため使わず、`3×3` を2層重ねた `B(3,3)` が最も性能・効率が良いと結論づけています。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "WideResNet で幅を広げたことによるパラメータ増・過学習を抑えるために挿入する層",
+          "options": [
+            "Dropout",
+            "MaxPool2d",
+            "AvgPool2d",
+            "LayerNorm"
+          ],
+          "answer": "Dropout",
+          "explanation": "通常の ResNet では BatchNorm のみで Dropout を使いませんが、WideResNet はチャンネル幅を k 倍にしてパラメータが増えるため、ブロック内の2つの畳み込み層の間に `Dropout` を挿入することで精度をさらに向上させています。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "conv1 の直後、2層目の BN・ReLU・conv2 へ渡す前に適用する処理",
+          "options": [
+            "dropout",
+            "bn1",
+            "conv_shortcut",
+            "conv1"
+          ],
+          "answer": "dropout",
+          "explanation": "WideResNet 原論文の設計では、ショートカット経路上ではなく、残差ブロック内部の1層目 `conv1` と2層目 `conv2` の間に `self.dropout` を配置します（これにより勾配の恒等写像パスを阻害しません）。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "WRN-28-10（深さ28、幅倍率 k=10）の最終ステージ（64×k）の出力チャンネル数",
+          "options": [
+            "64",
+            "280",
+            "640",
+            "1024"
+          ],
+          "answer": "640",
+          "explanation": "WRN-n-k の `n` は総層数、`k` は幅の倍率（widen factor）です。基本幅 64 に k=10 を掛けるため、最終ステージは `64 × 10 = 640` チャンネルになります。"
+        }
+      ],
+      "overall_explanation": "WideResNet は S級シラバスで ResNet とセットで挙げられている重要モデルです。「①深さではなく幅を k 倍（GPUの並列計算とも相性が良い）」「②Bottleneck ではなく B(3,3) + Pre-activation」「③2つの 3×3 Conv の間に Dropout を挿入」の3点が、通常 ResNet との明確な違いとして問われます。"
+    }
+  ]
+}

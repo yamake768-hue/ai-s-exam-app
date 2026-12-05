@@ -1,0 +1,245 @@
+{
+  "chapter": "第6章：EfficientNet",
+  "questions": [
+    {
+      "id": "s06_01",
+      "title": "Compound Scaling（複合スケーリング法）の3軸同時拡大と計算量制約",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "EfficientNet で提案された Compound Scaling（複合スケーリング法）により、ベースラインモデル（EfficientNet-B0）の深さ・幅・解像度を単一の複合係数 φ（phi）から算出するコードと制約条件である。原論文の数式と各次元が計算量（FLOPS）に与える影響を踏まえ、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "従来のCNNは「深さ（ResNet-18→152）」「幅（WideResNet）」「解像度」のいずれか1軸だけを拡大していましたが、EfficientNet は深さ $d = \\alpha^\\phi$、幅 $w = \\beta^\\phi$、解像度 $r = \\gamma^\\phi$ を一定比率で同時に拡大します。FLOPS は深さに比例（1乗）、幅と解像度のそれぞれ2乗に比例するため、制約条件 $\\alpha \\cdot \\beta^2 \\cdot \\gamma^2 \\approx 2$ を課します。",
+      "code_snippet": "import math\n\ndef compound_scaling_factors(phi, alpha=1.2, beta=1.1, gamma=1.15):\n    \"\"\"\n    EfficientNet-B0 (phi=0) を基準に、深さ・幅・解像度のスケーリング係数を算出する\n    制約条件: alpha * (beta ** [ ア ]) * (gamma ** [ ア ]) ≈ 2\n    （この制約により、任意の phi に対して総計算量 FLOPS がおよそ [ イ ] 倍になる）\n    \"\"\"\n    depth_mult = alpha ** phi       # 各ステージのブロック繰り返し回数に掛ける倍率\n    width_mult = beta ** phi        # 各層のチャンネル数に掛ける倍率\n    res_mult = gamma ** phi         # 入力画像の縦横サイズ (224) に掛ける倍率\n    return depth_mult, width_mult, res_mult\n\ndef scale_repeats(base_repeats, depth_mult):\n    # Keras 公式実装では、ブロック繰り返し回数は切り上げ（ceil）で整数化する\n    return int(math.[ ウ ](base_repeats * depth_mult))\n\ndef scale_filters(base_filters, width_mult, divisor=8):\n    # チャンネル数はハードウェア効率のため divisor (8) の倍数に丸める\n    filters = base_filters * width_mult\n    new_filters = max(divisor, int(filters + divisor / 2) // divisor * divisor)\n    if new_filters < 0.9 * filters:\n        new_filters += divisor\n    return int(new_filters)\n\n# ベースラインモデル EfficientNet-B0 のアーキテクチャ探索に用いられた手法は [ エ ] である",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "計算量制約 alpha * (beta ** [ ア ]) * (gamma ** [ ア ]) ≈ 2 における指数",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ],
+          "answer": "2",
+          "explanation": "畳み込みの計算量（FLOPS）は、深さ $d$ に1乗、チャンネル幅 $w$ に2乗（入出力チャンネル双方が $w$ 倍になるため）、解像度 $r$ に2乗（縦横双方が $r$ 倍になるため）で比例します。そのため $\\alpha \\cdot \\beta^2 \\cdot \\gamma^2 \\approx 2$ となります。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "上記の制約条件のもとで複合係数 phi を指定したときの総 FLOPS の増加倍率",
+          "options": [
+            "2 * phi",
+            "2 ** phi",
+            "phi ** 2",
+            "alpha + beta + gamma"
+          ],
+          "answer": "2 ** phi",
+          "explanation": "総 FLOPS 倍率は $d \\cdot w^2 \\cdot r^2 = (\\alpha \\cdot \\beta^2 \\cdot \\gamma^2)^\\phi \\approx 2^\\phi$ となります。つまり $\\phi$ を1増やすごとに計算量が約2倍にスケールするよう設計されています。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Keras 公式の EfficientNet 実装でブロック繰り返し回数を整数化する math 関数",
+          "options": [
+            "ceil",
+            "floor",
+            "sqrt",
+            "log"
+          ],
+          "answer": "ceil",
+          "explanation": "Keras（および著者実装）の `round_repeats` では `int(math.ceil(depth_divisor * repeats))` のように切り上げ（`math.ceil`）を用いてブロック数を決定します。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "EfficientNet-B0 のベースライン構造自体を自動設計するために使われた手法",
+          "options": [
+            "NAS (Neural Architecture Search)",
+            "PCA (主成分分析)",
+            "Dropout",
+            "Word2Vec"
+          ],
+          "answer": "NAS (Neural Architecture Search)",
+          "explanation": "EfficientNet-B0 は手設計ではなく、精度と FLOPS の両方を最適化する多目的の **NAS（Neural Architecture Search、MnasNet と同じ探索空間）** によって発見されたベースラインモデルです。"
+        }
+      ],
+      "overall_explanation": "EfficientNet の理論・実装の両面で最頻出なのが Compound Scaling です。「①深さ $d=\\alpha^\\phi$・幅 $w=\\beta^\\phi$・解像度 $r=\\gamma^\\phi$」「②制約 $\\alpha \\cdot \\beta^2 \\cdot \\gamma^2 \\approx 2$（FLOPS $\\approx 2^\\phi$ 倍）」「③B0 の探索に NAS を使用」の3点は必ず押さえておきましょう。"
+    },
+    {
+      "id": "s06_02",
+      "title": "Squeeze-and-Excitation（SE）ブロックの Keras 実装",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "EfficientNet の各 MBConv ブロック内部に組み込まれる Squeeze-and-Excitation（SE）ブロックの Keras 実装である。各チャンネルの重要度を動的に算出して特徴マップへ掛け合わせる処理手順に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "SE ブロックは「① Squeeze：Global Average Pooling で各チャンネルの空間情報を1つのスカラーに集約」「② Excitation：チャンネル数を一度縮小（se_ratio=0.25 等）して Swish を通し、元のチャンネル数へ戻して Sigmoid で 0〜1 の重みベクトルを生成」「③ Scale：元の特徴マップにチャンネルごとの重みを要素積（Multiply）で掛け合わせる」の3ステップで構成されます。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef squeeze_excite_block(x, in_filters, expanded_filters, se_ratio=0.25):\n    # 縮小後のチャンネル数（EfficientNet では拡張前の入力チャンネル in_filters を基準に算出）\n    num_reduced_filters = max(1, int(in_filters * se_ratio))\n\n    # ① Squeeze: (N, H, W, C) -> (N, C) -> (N, 1, 1, C)\n    se = layers.[ ア ]()(x)\n    se = layers.Reshape((1, 1, expanded_filters))(se)\n\n    # ② Excitation: 1x1 Conv (Swish) で圧縮 -> 1x1 Conv ([ イ ]) で 0〜1 の重みを出力\n    se = layers.Conv2D(num_reduced_filters, (1, 1), padding='same', activation=[ ウ ])(se)\n    se = layers.Conv2D(expanded_filters, (1, 1), padding='same', activation=[ イ ])(se)\n\n    # ③ Scale: 元の特徴マップ x にチャンネルごとの重み se を要素積で掛け合わせる\n    out = layers.[ エ ]()([x, se])\n    return out",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Squeeze 処理として各チャンネルの H×W 空間を1値に平均集約する層",
+          "options": [
+            "GlobalAveragePooling2D",
+            "MaxPooling2D",
+            "Flatten",
+            "BatchNormalization"
+          ],
+          "answer": "GlobalAveragePooling2D",
+          "explanation": "Squeeze では特徴マップ全体の大域的な空間情報をチャンネルごとに1つの値へ集約するため、`GlobalAveragePooling2D` を用います。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Excitation の出力を各チャンネルの重要度（0〜1のゲート値）にする活性化関数",
+          "options": [
+            "'sigmoid'",
+            "'softmax'",
+            "'relu'",
+            "'tanh'"
+          ],
+          "answer": "'sigmoid'",
+          "explanation": "各チャンネルを独立に 0〜1 の範囲で重み付け（ゲート制御）するため、`'softmax'` ではなく **`'sigmoid'`** を用います（`'softmax'` だと全チャンネルの和が1に制約されてしまい複数チャンネルを同時に強調できません）。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "EfficientNet の SE ブロック中間層で採用されている活性化関数",
+          "options": [
+            "'swish'",
+            "'softmax'",
+            "'tanh'",
+            "'linear'"
+          ],
+          "answer": "'swish'",
+          "explanation": "オリジナルの SENet では ReLU でしたが、EfficientNet ではモデル全体（SE ブロック中間層を含む）で滑らかな非線形関数 **`'swish'`**（$x \\cdot \\sigma(x)$）を採用しています。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "元の特徴マップ x にチャンネル重み se を掛け合わせる Keras レイヤー",
+          "options": [
+            "Multiply",
+            "Add",
+            "Concatenate",
+            "Average"
+          ],
+          "answer": "Multiply",
+          "explanation": "SE ブロックの Scale 処理は要素ごとの掛け算なので `layers.Multiply()` を使います。ResNet の `Add`、DenseNet の `Concatenate`、SE ブロックの `Multiply` の3種の使い分けは S級の定番論点です。"
+        }
+      ],
+      "overall_explanation": "SE ブロックは「`GlobalAveragePooling2D` → `1×1 Conv (swish)` → `1×1 Conv (sigmoid)` → `Multiply([x, se])`」の流れです。なお、Keras 公式の EfficientNet 実装では、`Dense` ではなく `(1, 1, C)` に Reshape して `Conv2D(1x1)` で実装する点もコード読解でよく見かけるポイントです。"
+    },
+    {
+      "id": "s06_03",
+      "title": "MBConv ブロックの全体構成（Swish・SE・Stochastic Depth・残差接続）",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "EfficientNet の基本構成ブロックである MBConv（Mobile Inverted Bottleneck Convolution）を Keras Functional API で実装したコードである。MobileNet V2 の Inverted Residual に追加された要素（Swish 活性化、SE ブロック、Stochastic Depth）に注目し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "MBConv は、MobileNet V2 の Inverted Residual Block をベースに ①活性化関数を ReLU6 から Swish に変更、②Depthwise 畳み込みの直後に SE ブロックを追加、③3×3 に加えて 5×5 カーネルも併用、④スキップ接続の直前に Stochastic Depth（DropConnect：サンプル単位でブロック出力を確率的にゼロ化）を適用した構造です。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef mbconv_block(x, in_filters, out_filters, kernel_size=3, strides=(1, 1),\n                 expand_ratio=6, se_ratio=0.25, drop_rate=0.2):\n    expanded_filters = in_filters * expand_ratio\n\n    # ① Expansion Phase（expand_ratio != 1 のときのみ 1x1 Conv で拡張）\n    if expand_ratio != 1:\n        out = layers.Conv2D(expanded_filters, (1, 1), padding='same', use_bias=False)(x)\n        out = layers.BatchNormalization()(out)\n        out = layers.Activation([ ア ])(out)\n    else:\n        out = x\n\n    # ② Depthwise Convolution Phase（3x3 または 5x5 を使用）\n    out = layers.DepthwiseConv2D(kernel_size, strides=strides, padding='same', use_bias=False)(out)\n    out = layers.BatchNormalization()(out)\n    out = layers.Activation([ ア ])(out)\n\n    # ③ Squeeze-and-Excitation Phase（チャンネル注意機構を Depthwise の直後に挿入）\n    if 0 < se_ratio <= 1:\n        se_filters = max(1, int(in_filters * se_ratio))\n        se = layers.GlobalAveragePooling2D()(out)\n        se = layers.Reshape((1, 1, expanded_filters))(se)\n        se = layers.Conv2D(se_filters, (1, 1), padding='same', activation=[ ア ])(se)\n        se = layers.Conv2D(expanded_filters, (1, 1), padding='same', activation='sigmoid')(se)\n        out = layers.Multiply()([out, se])\n\n    # ④ Output Phase（Linear Bottleneck: 活性化なし）\n    out = layers.Conv2D(out_filters, (1, 1), padding='same', use_bias=False)(out)\n    out = layers.BatchNormalization()(out)\n\n    # ⑤ Stochastic Depth（サンプル単位ドロップ） + 残差接続\n    if strides == (1, 1) and in_filters == out_filters:\n        if drop_rate > 0:\n            # バッチ内の各サンプルごとにブロック出力全体を丸ごとドロップする noise_shape\n            out = layers.Dropout(drop_rate, noise_shape=[ イ ])(out)\n        out = layers.[ ウ ]()([out, x])\n    return out\n\n# Swish 関数はシグモイド関数 σ(x) を用いて [ エ ] と定義される",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "EfficientNet の MBConv 内で ReLU6 の代わりに採用されている活性化関数名",
+          "options": [
+            "'swish'",
+            "'relu'",
+            "'tanh'",
+            "'softmax'"
+          ],
+          "answer": "'swish'",
+          "explanation": "EfficientNet は MobileNet V2 の ReLU6 ではなく、滑らかで負の領域にもわずかな勾配を通す `'swish'`（SiLU）を採用しています。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Keras の Dropout で Stochastic Depth（サンプル単位で空間・チャンネル全体をドロップ）を実現する noise_shape",
+          "options": [
+            "(None, 1, 1, 1)",
+            "(1, 1, 1, None)",
+            "(None, None, None, None)",
+            "(None, 3, 3, 1)"
+          ],
+          "answer": "(None, 1, 1, 1)",
+          "explanation": "Keras 公式（`keras.applications.EfficientNet`）特有の重要実装です。テンソル `(N, H, W, C)` に対して `noise_shape=(None, 1, 1, 1)` を指定すると、バッチ内の各サンプル単位で 0/1 マスクがブロードキャストされ、残差ブランチ全体が確率的にスキップされる Stochastic Depth（DropConnect）になります。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Stochastic Depth 後の残差出力 out と元の入力 x を結合する層",
+          "options": [
+            "Add",
+            "Multiply",
+            "Concatenate",
+            "Dot"
+          ],
+          "answer": "Add",
+          "explanation": "スキップ接続自体は `layers.Add()([out, x])` です。Stochastic Depth で `out` が 0 になったサンプルでも、`x` がそのまま素通りするため学習が破綻しません。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "Swish（SiLU）活性化関数の数学的な定義式",
+          "options": [
+            "x * sigmoid(x)",
+            "max(0, x)",
+            "min(max(0, x), 6)",
+            "1 / (1 + exp(-x))"
+          ],
+          "answer": "x * sigmoid(x)",
+          "explanation": "Swish 関数は $f(x) = x \\cdot \\sigma(x) = \\frac{x}{1 + e^{-x}}$ で定義されます（PyTorch の `nn.SiLU` と完全に同一です）。"
+        }
+      ],
+      "overall_explanation": "Keras 公式の EfficientNet コードで最も見落としやすいのが `layers.Dropout(drop_rate, noise_shape=(None, 1, 1, 1))` による Stochastic Depth の実装です。また、SE ブロックの挿入位置が「Depthwise Conv の直後、最終 1×1 Linear Bottleneck の直前」であることも押さえておきましょう。"
+    },
+    {
+      "id": "s06_04",
+      "title": "PyTorch（torchvision方式）による SqueezeExcitation と MBConv（SiLU・groups）",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch の公式実装（torchvision.models.efficientnet / torchvision.ops）に準拠した `SqueezeExcitation` および `MBConv` のコードである。PyTorch における Swish のクラス名、SE の空間プーリング、および Depthwise 畳み込みの記述に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "PyTorch では Swish 活性化関数は **`nn.SiLU`**（Sigmoid Linear Unit）という名称で提供されています。また、SE ブロックの Squeeze には `nn.AdaptiveAvgPool2d(1)` を用いて `(N, C, 1, 1)` を直接得て、1×1 Conv → SiLU → 1×1 Conv → Sigmoid の結果を元のテンソル `x` に乗算します。",
+      "code_snippet": "import torch\nimport torch.nn as nn\n\nclass SqueezeExcitation(nn.Module):\n    def __init__(self, input_channels, squeeze_channels):\n        super().__init__()\n        # Squeeze: (N, C, H, W) -> (N, C, 1, 1)\n        self.avgpool = nn.[ ア ](1)\n        self.fc1 = nn.Conv2d(input_channels, squeeze_channels, kernel_size=1)\n        self.fc2 = nn.Conv2d(squeeze_channels, input_channels, kernel_size=1)\n        self.activation = nn.[ イ ](inplace=True)\n        self.scale_activation = nn.Sigmoid()\n\n    def forward(self, x):\n        scale = self.avgpool(x)\n        scale = self.activation(self.fc1(scale))\n        scale = self.scale_activation(self.fc2(scale))\n        return [ ウ ]\n\nclass SimpleMBConv(nn.Module):\n    def __init__(self, in_ch, out_ch, kernel_size=3, stride=1, expand_ratio=6, se_ratio=0.25):\n        super().__init__()\n        expanded_ch = in_ch * expand_ratio\n        squeeze_ch = max(1, int(in_ch * se_ratio))\n        self.use_res_connect = (stride == 1 and in_ch == out_ch)\n\n        self.expand = nn.Identity() if expand_ratio == 1 else nn.Sequential(\n            nn.Conv2d(in_ch, expanded_ch, kernel_size=1, bias=False),\n            nn.BatchNorm2d(expanded_ch),\n            nn.[ イ ](inplace=True),\n        )\n        # Depthwise 畳み込み: kernel_size が 3 なら padding=1、5 なら padding=2\n        pad = (kernel_size - 1) // 2\n        self.depthwise = nn.Sequential(\n            nn.Conv2d(expanded_ch, expanded_ch, kernel_size, stride=stride, padding=pad,\n                      groups=[ エ ], bias=False),\n            nn.BatchNorm2d(expanded_ch),\n            nn.[ イ ](inplace=True),\n        )\n        self.se = SqueezeExcitation(expanded_ch, squeeze_ch)\n        self.project = nn.Sequential(\n            nn.Conv2d(expanded_ch, out_ch, kernel_size=1, bias=False),\n            nn.BatchNorm2d(out_ch),\n        )\n\n    def forward(self, x):\n        out = self.project(self.se(self.depthwise(self.expand(x))))\n        return x + out if self.use_res_connect else out",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "(N, C, H, W) を (N, C, 1, 1) へ空間平均圧縮する PyTorch の層",
+          "options": [
+            "AdaptiveAvgPool2d",
+            "MaxPool2d",
+            "AvgPool2d",
+            "Flatten"
+          ],
+          "answer": "AdaptiveAvgPool2d",
+          "explanation": "`nn.AdaptiveAvgPool2d(1)`（または `(1, 1)`）を使うと、入力の `H×W` に関わらず `(N, C, 1, 1)` のテンソルを直接得られるため、そのまま `1×1 Conv2d` に接続できます。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "PyTorch で Swish（x * sigmoid(x)）を表す活性化関数のクラス名",
+          "options": [
+            "SiLU",
+            "ReLU6",
+            "GELU",
+            "LeakyReLU"
+          ],
+          "answer": "SiLU",
+          "explanation": "PyTorch には `nn.Swish` というクラスはなく、同一の数式 $x \\cdot \\sigma(x)$ を表す **`nn.SiLU`**（Sigmoid Linear Unit）を使用します（S級のフレームワーク差分として狙われやすい名称です）。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "SqueezeExcitation の forward でチャンネル重み scale を入力 x に適用する式",
+          "options": [
+            "scale * x",
+            "scale + x",
+            "torch.cat([x, scale], dim=1)",
+            "x - scale"
+          ],
+          "answer": "scale * x",
+          "explanation": "`scale` の形状は `(N, C, 1, 1)`、`x` の形状は `(N, C, H, W)` であり、PyTorch のブロードキャスト機能により `scale * x`（要素積）で各チャンネル全体へ重み付けされます。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "self.depthwise の Conv2d で Depthwise 畳み込みを行うための groups 指定",
+          "options": [
+            "1",
+            "in_ch",
+            "expanded_ch",
+            "out_ch"
+          ],
+          "answer": "expanded_ch",
+          "explanation": "Expansion 層を通過した直後のチャンネル数は `expanded_ch` になっているため、Depthwise 畳み込みには `groups=expanded_ch` を指定します。"
+        }
+      ],
+      "overall_explanation": "PyTorch 版の EfficientNet では、①Swish の名前が `nn.SiLU` であること、②`AdaptiveAvgPool2d(1)` → `1×1 Conv` → `SiLU` → `1×1 Conv` → `Sigmoid` → `scale * x` の SE 実装、③Depthwise の `groups=expanded_ch` と `pad = (kernel_size - 1) // 2`（3×3→1, 5×5→2）の3点が要点です。"
+    }
+  ]
+}

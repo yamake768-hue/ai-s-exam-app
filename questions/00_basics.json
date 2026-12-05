@@ -1,0 +1,170 @@
+{
+  "chapter": "第0章：Keras / PyTorch 基礎（準備編）",
+  "questions": [
+    {
+      "id": "s00_01",
+      "title": "Keras Functional API の基本と Conv2D・MaxPooling2D の引数",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "S級のCNN実装問題で最頻出となる Keras の Functional API を使い、入力画像 (224, 224, 3) に対して「出力チャンネル64・3×3畳み込み（サイズ維持・ReLU）」→「2×2最大値プーリング（ストライド2）」を接続するコードの空欄を埋めよ。",
+      "context_note": "Keras の Functional API では、`Layer(設定)(前のテンソル)` のように、層の後ろにカッコで入力テンソルを渡して数珠つなぎにします。また Keras の画像形式はデフォルトで channels_last `(H, W, C)` です。",
+      "code_snippet": "from tensorflow.keras import layers, Model\n\ndef build_sample_cnn():\n    inputs = layers.Input(shape=(224, 224, 3))\n    # 出力チャンネル64、カーネル3x3、入出力サイズ維持、活性化関数ReLU\n    x = layers.Conv2D(\n        filters=64,\n        kernel_size=(3, 3),\n        strides=(1, 1),\n        padding=[ ア ],\n        activation='relu'\n    )([ イ ])\n    # 2x2の枠で縦横サイズを半分にする最大値プーリング\n    x = layers.MaxPooling2D(pool_size=(2, 2), strides=[ ウ ])(x)\n    model = Model(inputs=inputs, outputs=x)\n    return model",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "入出力の縦横サイズを同じに保つ Keras の padding 指定",
+          "options": ["'same'", "'valid'", "1", "'full'"],
+          "answer": "'same'",
+          "explanation": "Keras の Conv2D ではパディングを数値ではなく文字列で指定します。`'same'` がサイズ維持（ゼロパディングあり）、`'valid'` がパディングなしです。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "最初の Conv2D 層に渡す入力テンソル変数",
+          "options": ["inputs", "shape", "x", "Model"],
+          "answer": "inputs",
+          "explanation": "Functional API では直前で定義した入力テンソル `inputs` を層の後ろに `(inputs)` として渡します。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "縦横サイズを半分にするための strides の指定",
+          "options": ["(1, 1)", "(2, 2)", "(0, 0)", "'same'"],
+          "answer": "(2, 2)",
+          "explanation": "縦横ともに2マスずつ移動することで特徴マップのサイズを 224→112 と半分に縮小します（`strides=2` の整数指定も可）。"
+        }
+      ],
+      "overall_explanation": "S級では Keras の Functional API を使ったコード穴埋めが非常に多く出題されます。特に `padding='same'`（サイズ維持）と `padding='valid'`（パディングなし）の区別、および `(x)` でテンソルを連結する書き方は全CNNモデルの土台になります。"
+    },
+    {
+      "id": "s00_02",
+      "title": "Keras の分岐結合（Add / Concatenate）・正規化・GlobalAveragePooling",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "ResNet の残差結合や GoogLeNet / DenseNet のチャンネル結合、および最終段のプーリングで頻出する Keras レイヤーの使い分けについて、空欄に入る記述を選べ。",
+      "context_note": "Keras の画像テンソルは `(N, H, W, C)` の順で、チャンネル軸は末尾（`-1` または `3`）にあります。分岐を足すときは Add、チャンネル方向に並べるときは Concatenate を使います。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef branch_and_head(x1, x2):\n    # ① 同じ形状の2つの特徴マップを要素ごとに足し合わせる（ResNet系）\n    added = layers.[ ア ]()([x1, x2])\n\n    # ② 2つの特徴マップをチャンネル方向に結合する（GoogLeNet / DenseNet系）\n    concat = layers.Concatenate(axis=[ イ ])([x1, x2])\n\n    # ③ 各チャンネルの H×W 空間全体を1つの平均値に潰し、(N, C) に変換する\n    pooled = layers.[ ウ ]()(concat)\n    return added, pooled",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "2つのテンソルを要素ごとに加算する Keras の層",
+          "options": ["Add", "Concatenate", "Multiply", "Dot"],
+          "answer": "Add",
+          "explanation": "残差結合のように要素ごとの足し算を行うのは `layers.Add()` です。なお、EfficientNet の SE ブロックで重み付けする際は `layers.Multiply()` を使います。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Keras（channels_last）でチャンネル方向に結合する際の axis 指定",
+          "options": ["0", "1", "2", "-1"],
+          "answer": "-1",
+          "explanation": "Keras の画像テンソルは `(N, H, W, C)` なので、チャンネル軸は最後の次元である `axis=-1`（または `axis=3`）を指定します。PyTorch の `dim=1` と混同しやすい最重要ポイントです。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "各チャンネルの縦横すべてを平均して1値に圧縮する層",
+          "options": ["MaxPooling2D", "GlobalAveragePooling2D", "Flatten", "BatchNormalization"],
+          "answer": "GlobalAveragePooling2D",
+          "explanation": "GoogLeNet 以降の主要モデル（ResNet, DenseNet, MobileNet, EfficientNet）では、`Flatten` の代わりに `GlobalAveragePooling2D` を使ってパラメータ数を大幅に削減します。"
+        }
+      ],
+      "overall_explanation": "「足し算＝Add（ResNet）」「連結＝Concatenate(axis=-1)（GoogLeNet / DenseNet）」「掛け算＝Multiply（SEブロック）」の3種と、`GlobalAveragePooling2D` は、S級のModel分野30題の中で繰り返し問われる最重要パーツです。"
+    },
+    {
+      "id": "s00_03",
+      "title": "Keras の NLP 基本層（Embedding・LSTM の状態出力）",
+      "framework": "Keras",
+      "importance": 2,
+      "question": "NLP分野（Word2Vec / seq2seq / HRED）で頻繁に使われる Keras の `Embedding` 層と `LSTM` 層の引数指定について、空欄に入る記述を選べ。",
+      "context_note": "seq2seq のエンコーダ側 LSTM では、最終時刻の隠れ状態 (h) とセル状態 (c) をデコーダへ引き渡すため、出力だけでなく内部状態も返す設定が必要です。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef nlp_encoder_sample(vocab_size=10000, embed_dim=256, latent_dim=512):\n    encoder_inputs = layers.Input(shape=(None,))\n    # 単語IDを密ベクトルに変換（語彙数 vocab_size → 埋め込み次元 embed_dim）\n    x = layers.Embedding(input_dim=[ ア ], output_dim=[ イ ])(encoder_inputs)\n\n    # 最終時刻の隠れ状態 state_h とセル状態 state_c を取得できるように設定\n    encoder_lstm = layers.LSTM(latent_dim, [ ウ ]=True)\n    encoder_outputs, state_h, state_c = encoder_lstm(x)\n    return encoder_outputs, [state_h, state_c]",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Embedding 層の辞書サイズ（語彙数）を指定する値",
+          "options": ["vocab_size", "embed_dim", "latent_dim", "None"],
+          "answer": "vocab_size",
+          "explanation": "`layers.Embedding(input_dim, output_dim)` の第1引数 `input_dim` は語彙サイズ（最大単語ID + 1）を指定します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Embedding 層の変換後のベクトル次元を指定する値",
+          "options": ["vocab_size", "embed_dim", "latent_dim", "1"],
+          "answer": "embed_dim",
+          "explanation": "第2引数 `output_dim` が、各単語を何次元の分散表現ベクトルに変換するか（埋め込み次元）を表します。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "LSTM の出力に加えて内部状態 (state_h, state_c) も返させる引数名",
+          "options": ["return_sequences", "return_state", "stateful", "go_backwards"],
+          "answer": "return_state",
+          "explanation": "`return_state=True` とすると、`(出力, 隠れ状態h, セル状態c)` の3つを返します。一方 `return_sequences=True` は全時刻の出力系列を返す設定（デコーダ側や多層LSTMで使用）です。"
+        }
+      ],
+      "overall_explanation": "Keras の `LSTM` における `return_sequences=True`（全時刻の出力を返す）と `return_state=True`（最終の隠れ状態・セル状態を返す）の違いは、seq2seq と HRED の実装問題で必ず問われる鉄板論点です。"
+    },
+    {
+      "id": "s00_04",
+      "title": "PyTorch nn.Module の基本構造と Conv2d・BatchNorm2d の対応",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch で `nn.Module` を継承して「Conv2d → BatchNorm2d → ReLU」のブロックを定義するコードについて、空欄に入る記述を選べ。",
+      "context_note": "PyTorch の画像テンソルは channels_first `(N, C, H, W)` です。`nn.Conv2d` の引数は `(in_channels, out_channels, kernel_size, stride, padding)` の順で指定します。",
+      "code_snippet": "import torch.nn as nn\n\nclass ConvBNReLU(nn.Module):\n    def __init__(self, in_ch, out_ch):\n        [ ア ]\n        # 3x3畳み込みで縦横サイズを維持（stride=1）\n        self.conv = nn.Conv2d(in_ch, out_ch, kernel_size=3, stride=1, padding=[ イ ], bias=False)\n        self.bn = nn.BatchNorm2d([ ウ ])\n        self.relu = nn.ReLU(inplace=True)\n\n    def forward(self, x):\n        return self.relu(self.bn(self.conv(x)))",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "nn.Module を継承したクラスの __init__ 先頭で必ず呼ぶ初期化処理",
+          "options": ["super().__init__()", "self.init()", "nn.Module.init()", "pass"],
+          "answer": "super().__init__()",
+          "explanation": "PyTorch で `nn.Module` を継承する場合、内部のパラメータ登録機構を有効にするため `super().__init__()` の呼び出しが必須です。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "kernel_size=3, stride=1 で縦横サイズを変えないための padding 値",
+          "options": ["0", "1", "2", "'valid'"],
+          "answer": "1",
+          "explanation": "3×3カーネルでサイズを維持するには上下左右に1マスずつ余白を足すため `padding=1` を指定します。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "conv の直後に配置する BatchNorm2d に渡すチャンネル数",
+          "options": ["in_ch", "out_ch", "3", "in_ch + out_ch"],
+          "answer": "out_ch",
+          "explanation": "`self.conv(x)` の出力チャンネル数は `out_ch` になっているため、直後の `BatchNorm2d` も `out_ch` を受け取ります。また直後に BatchNorm がある場合、Conv の `bias=False` とするのが公式実装の定石です。"
+        }
+      ],
+      "overall_explanation": "PyTorch の `torchvision` 公式実装（ResNet / DenseNet / MobileNet 等）では、`Conv2d(..., bias=False)` → `BatchNorm2d(out_ch)` → `ReLU(inplace=True)` の3点セットが基本単位として繰り返し登場します。"
+    },
+    {
+      "id": "s00_05",
+      "title": "PyTorch のチャンネル連結（torch.cat）と分類ヘッドへの接続",
+      "framework": "PyTorch",
+      "importance": 2,
+      "question": "PyTorch において、2つの特徴マップ `x1`, `x2` をチャンネル方向に結合し、Global Average Pooling と平坦化（Flatten）を経て全結合層へ渡すコードの空欄を埋めよ。",
+      "context_note": "PyTorch の画像テンソルは `(N, C, H, W)` であり、チャンネルはインデックス `1`（先頭から2番目）です。また PyTorch の Global Average Pooling には `AdaptiveAvgPool2d((1, 1))` がよく使われます。",
+      "code_snippet": "import torch\nimport torch.nn as nn\n\nclass HeadBlock(nn.Module):\n    def __init__(self, c1, c2, num_classes):\n        super().__init__()\n        # 入力の H×W に関わらず出力を 1×1 にする（Global Average Pooling 相当）\n        self.avgpool = nn.[ ア ]((1, 1))\n        self.fc = nn.Linear(c1 + c2, num_classes)\n\n    def forward(self, x1, x2):\n        # x1: (N, c1, H, W), x2: (N, c2, H, W) をチャンネル方向に結合\n        x = torch.cat([x1, x2], dim=[ イ ])\n        x = self.avgpool(x)             # (N, c1+c2, 1, 1)\n        x = torch.flatten(x, [ ウ ])    # (N, c1+c2)\n        return self.fc(x)",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "任意の H×W を指定サイズ (1, 1) に平均プーリングする PyTorch の層",
+          "options": ["AdaptiveAvgPool2d", "MaxPool2d", "AvgPool1d", "GlobalAvgPool2d"],
+          "answer": "AdaptiveAvgPool2d",
+          "explanation": "PyTorch には `GlobalAvgPool2d` という名前の層はなく、`nn.AdaptiveAvgPool2d((1, 1))` で出力サイズを 1×1 に固定するのが標準実装です。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "PyTorch（channels_first）でチャンネル方向に結合する際の dim 指定",
+          "options": ["0", "1", "2", "-1"],
+          "answer": "1",
+          "explanation": "PyTorch の4次元画像テンソル `(N, C, H, W)` では、チャンネル次元は `dim=1` です（Keras の `axis=-1` との違いに要注意）。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "バッチ次元 N を残して、(N, C, 1, 1) を (N, C) に平坦化するための start_dim",
+          "options": ["0", "1", "2", "-1"],
+          "answer": "1",
+          "explanation": "`torch.flatten(x, 1)` は、0番目（バッチサイズ N）を維持したまま、1番目以降の次元をすべて1列に潰します。`x.view(x.size(0), -1)` と同じ結果になります。"
+        }
+      ],
+      "overall_explanation": "Keras と PyTorch を両方扱うS級では、チャンネル軸の違い（Keras は `axis=-1`、PyTorch は `dim=1`）と、GAP の書き方の違い（Keras は `GlobalAveragePooling2D()`、PyTorch は `AdaptiveAvgPool2d((1, 1))` + `torch.flatten(x, 1)`）を対比して覚えるのが最も効果的です。"
+    }
+  ]
+}

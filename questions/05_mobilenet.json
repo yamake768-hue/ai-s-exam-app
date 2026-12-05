@@ -1,0 +1,233 @@
+{
+  "chapter": "第5章：MobileNet（V1 / V2）",
+  "questions": [
+    {
+      "id": "s05_01",
+      "title": "MobileNet V1 の Depthwise Separable Convolution と ReLU6",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "MobileNet V1 の中核である Depthwise Separable Convolution（空間方向の畳み込みとチャンネル方向の畳み込みへの分解）を Keras Functional API で実装したコードである。通常の 3×3 畳み込みと比較して計算量・パラメータ数を約 1/8〜1/9 に削減する構造を踏まえ、空欄 [ ア ] 〜 [ エ ] に入る最も適切な記述を選べ。",
+      "context_note": "Depthwise Separable Convolution は、通常の畳み込みを ①「Depthwise Convolution（各入力チャンネルごとに独立して 3×3 畳み込みを行う）」と ②「Pointwise Convolution（1×1 畳み込みで全チャンネルを線形結合する）」の2段階に分解します。両方の直後に BatchNormalization と ReLU6（上限6でクリップ）を配置します。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef depthwise_separable_conv_block(x, pointwise_filters, strides=(1, 1)):\n    # ① Depthwise Convolution: チャンネルごとに独立して 3x3 の空間畳み込みを実行\n    x = layers.[ ア ](\n        kernel_size=(3, 3),\n        strides=strides,\n        padding='same',\n        depth_multiplier=1,\n        use_bias=False\n    )(x)\n    x = layers.BatchNormalization()(x)\n    # 低精度（量子化）推論での数値安定性を高める上限付き ReLU（ReLU6）\n    x = layers.ReLU(max_value=[ イ ])(x)\n\n    # ② Pointwise Convolution: 1x1 畳み込みでチャンネル間を混ぜて pointwise_filters に変換\n    x = layers.Conv2D(\n        filters=pointwise_filters,\n        kernel_size=([ ウ ], [ ウ ]),\n        strides=(1, 1),\n        padding='same',\n        use_bias=False\n    )(x)\n    x = layers.BatchNormalization()(x)\n    x = layers.ReLU(max_value=[ イ ])(x)\n    return x\n\n# 通常の 3x3 畳み込みに対する Depthwise Separable Convolution の計算量比は\n# 約 (1 / 出力チャンネル数) + (1 / [ エ ]) となり、出力チャンネルが十分大きいと約 1/9 に削減される",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "入力の各チャンネルに対して独立に空間畳み込みを行う Keras レイヤー",
+          "options": [
+            "DepthwiseConv2D",
+            "Conv2D",
+            "MaxPooling2D",
+            "Conv1D"
+          ],
+          "answer": "DepthwiseConv2D",
+          "explanation": "Keras で Depthwise 畳み込みを単独定義する際は `layers.DepthwiseConv2D` を用います（チャンネル数を変えないため `filters` 引数ではなく `depth_multiplier` を指定します）。なお、`SeparableConv2D` は Depthwise と Pointwise を1層にまとめたものですが、MobileNet では途中に BN と ReLU6 を挟むため `DepthwiseConv2D` と `Conv2D(1x1)` を分けて記述します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "MobileNet の活性化関数 ReLU6 で出力の上限値として設定される max_value",
+          "options": [
+            "1.0",
+            "3.0",
+            "6.0",
+            "10.0"
+          ],
+          "answer": "6.0",
+          "explanation": "ReLU6 は $\\min(\\max(0, x), 6)$ で定義され、Keras では `layers.ReLU(max_value=6.0)` と書きます。モバイル端末向けの低ビット量子化（FP16 / INT8 等）時に値が大きくなりすぎるのを防ぎ、精度劣化を抑えます。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Pointwise Convolution でチャンネル方向の混合を行うカーネルサイズ",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "5"
+          ],
+          "answer": "1",
+          "explanation": "Pointwise Convolution は空間サイズを変えずチャンネル間の線形結合だけを行う `1×1` 畳み込みです。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "3×3 カーネルを用いた場合の計算量比 (1/N + 1/[ エ ]) の分母（DK^2）",
+          "options": [
+            "3",
+            "6",
+            "9",
+            "27"
+          ],
+          "answer": "9",
+          "explanation": "計算量比は $\\frac{D_K^2 \\cdot M \\cdot D_F^2 + M \\cdot N \\cdot D_F^2}{D_K^2 \\cdot M \\cdot N \\cdot D_F^2} = \\frac{1}{N} + \\frac{1}{D_K^2}$ です。カーネルサイズ $D_K=3$ のとき $D_K^2 = 9$ となり、出力チャンネル数 $N$ が十分大きいと約 1/9（8〜9分の1）まで計算量を削減できます。"
+        }
+      ],
+      "overall_explanation": "MobileNet V1 の最重要論点は、①`DepthwiseConv2D(3x3)` + `BN` + `ReLU6` → `Conv2D(1x1)` + `BN` + `ReLU6` の2段階分解（間にBN・ReLU6が入る点）、②計算量削減比 $\\frac{1}{N} + \\frac{1}{D_K^2}$（3×3 なら約 1/9）の2点です。"
+    },
+    {
+      "id": "s05_02",
+      "title": "MobileNet V2 の Inverted Residual Block と Linear Bottleneck",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "MobileNet V2 の中核構造である Inverted Residual Block（逆残差ブロック）を Keras Functional API で実装したコードである。ResNet の Bottleneck との違い（拡張→Depthwise→圧縮）、Linear Bottleneck の設計意図、および残差接続の条件に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "ResNet の Bottleneck は「広→狭→広」ですが、MobileNet V2 は逆に「狭→広（t倍拡張、標準 t=6）→3×3 Depthwise→狭（圧縮）」という Inverted Residual 構造をとります。さらに、最後の圧縮 1×1 畳み込みの直後は低次元空間で ReLU による情報欠損を防ぐため、活性化関数を置かない「Linear Bottleneck」とします。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef inverted_res_block(x, out_channels, expansion_factor=6, strides=(1, 1)):\n    in_channels = x.shape[-1]\n    expanded_channels = in_channels * expansion_factor\n\n    # ① Expansion（拡張）: 1x1 Conv でチャンネル数を t倍 に広げてから非線形処理\n    out = layers.Conv2D(expanded_channels, (1, 1), padding='same', use_bias=False)(x)\n    out = layers.BatchNormalization()(out)\n    out = layers.ReLU(max_value=6.0)(out)\n\n    # ② Depthwise Convolution: 拡張された高次元空間上で 3x3 空間畳み込み\n    out = layers.DepthwiseConv2D((3, 3), strides=strides, padding='same', use_bias=False)(out)\n    out = layers.BatchNormalization()(out)\n    out = layers.ReLU(max_value=6.0)(out)\n\n    # ③ Projection（Linear Bottleneck）: 1x1 Conv で out_channels へ圧縮\n    # 低次元での情報損失を防ぐため、ここでは activation=[ ア ]（活性化なし）とする\n    out = layers.Conv2D(out_channels, (1, 1), padding='same', use_bias=False, activation=[ ア ])(out)\n    out = layers.BatchNormalization()(out)\n\n    # ④ 残差接続は「ストライドが [ イ ]」かつ「入出力チャンネル数が等しい」ときのみ行う\n    if strides == [ イ ] and in_channels == [ ウ ]:\n        out = layers.[ エ ]()([x, out])\n    return out",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Linear Bottleneck（最終 1×1 圧縮層）に指定する activation（活性化関数なし）",
+          "options": [
+            "None",
+            "'relu'",
+            "'sigmoid'",
+            "'softmax'"
+          ],
+          "answer": "None",
+          "explanation": "MobileNet V2 最大のポイントが「Linear Bottleneck」です。チャンネル数を小さく圧縮した直後に ReLU6 のような非線形関数（負の値を0に潰す処理）を掛けると特徴表現の情報が大きく欠損するため、最後の 1×1 Conv → BN の後には活性化関数を付けません（`activation=None`）。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "残差接続（スキップ接続）を有効にするための strides 条件",
+          "options": [
+            "(1, 1)",
+            "(2, 2)",
+            "(3, 3)",
+            "(0, 0)"
+          ],
+          "answer": "(1, 1)",
+          "explanation": "MobileNet V2 では ResNet のような Projection Shortcut（ショートカット側の 1×1 畳み込み）を持たず、解像度が変わらない `strides == (1, 1)` のときのみ残差接続を張ります。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "残差接続を有効にするために入力チャンネル in_channels と一致しているべき変数",
+          "options": [
+            "out_channels",
+            "expanded_channels",
+            "expansion_factor",
+            "6"
+          ],
+          "answer": "out_channels",
+          "explanation": "ショートカット入力 `x`（チャンネル数 `in_channels`）と圧縮後の `out`（チャンネル数 `out_channels`）をそのまま要素加算するため、`in_channels == out_channels` である必要があります。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "条件を満たすときに元の入力 x と出力 out を足し合わせる Keras レイヤー",
+          "options": [
+            "Add",
+            "Concatenate",
+            "Multiply",
+            "Subtract"
+          ],
+          "answer": "Add",
+          "explanation": "MobileNet V2 のスキップ接続は、ボトルネック層（低次元側）同士を `layers.Add()` で足し合わせる構造です。"
+        }
+      ],
+      "overall_explanation": "MobileNet V2 は S級で超頻出のモデルです。「①拡張（1×1, t倍）→ Depthwise（3×3）→ 圧縮（1×1）という逆残差（Inverted Residual）」「②最後の圧縮層に活性化関数を置かない Linear Bottleneck」「③`stride == 1` かつ `in_ch == out_ch` のときのみ `Add` でスキップ接続」の3点を確実に押さえてください。"
+    },
+    {
+      "id": "s05_03",
+      "title": "MobileNet V1 の2つのハイパーパラメータ（Width Multiplier α・Resolution Multiplier ρ）",
+      "framework": "Keras",
+      "importance": 2,
+      "question": "MobileNet V1 では、モデルのサイズと計算速度を端末性能に合わせて柔軟に調整するため、Width Multiplier（幅乗数 α）と Resolution Multiplier（解像度乗数 ρ）という2つのハイパーパラメータが導入された。Keras 実装および計算量への影響を踏まえ、空欄 [ ア ] 〜 [ ウ ] を埋めよ。",
+      "context_note": "Width Multiplier $\\alpha \\in (0, 1]$ は各層の入出力チャンネル数を一律 $\\alpha$ 倍（例：1.0, 0.75, 0.5, 0.25）にします。Resolution Multiplier $\\rho \\in (0, 1]$ は入力画像および内部特徴マップの縦横解像度を $\\rho$ 倍（例：224, 192, 160, 128）にします。どちらも計算量（乗算加算回数）を約2乗の比率（$\\alpha^2$, $\\rho^2$）で削減します。",
+      "code_snippet": "from tensorflow.keras import layers, Model\n\ndef build_mobilenet_v1_skeleton(alpha=0.5, rho=1.0, num_classes=1000):\n    # Resolution Multiplier ρ により入力解像度をスケーリング（基準: 224x224）\n    img_size = int(224 * [ ア ])\n    inputs = layers.Input(shape=(img_size, img_size, 3))\n\n    # Width Multiplier α により各層のチャンネル数をスケーリング（基準: 32 -> 64 -> ... -> 1024）\n    first_filters = int(32 * [ イ ])\n    x = layers.Conv2D(first_filters, (3, 3), strides=(2, 2), padding='same', use_bias=False)(inputs)\n    x = layers.BatchNormalization()(x)\n    x = layers.ReLU(max_value=6.0)(x)\n\n    # （中略: Depthwise Separable Conv ブロック群を 13ブロック通過し、最終チャンネルは int(1024 * alpha)）\n\n    # 最終分類ヘッド: 空間サイズを 1x1 に平均プーリングし、Dropout を経て全結合出力へ\n    x = layers.[ ウ ]()(x)\n    x = layers.Dropout(0.001)(x)\n    outputs = layers.Dense(num_classes, activation='softmax')(x)\n    return Model(inputs=inputs, outputs=outputs)",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "入力画像の縦横サイズ（224）に掛けて解像度を調整するハイパーパラメータ",
+          "options": [
+            "rho",
+            "alpha",
+            "rho ** 2",
+            "1 / rho"
+          ],
+          "answer": "rho",
+          "explanation": "Resolution Multiplier `rho` ($\\rho$) を基準解像度 224 に掛けることで、224・192・160・128 といった小さい入力サイズへ調整します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "各畳み込み層の出力チャンネル数に掛けてモデルの幅を調整するハイパーパラメータ",
+          "options": [
+            "alpha",
+            "rho",
+            "alpha ** 2",
+            "num_classes"
+          ],
+          "answer": "alpha",
+          "explanation": "Width Multiplier `alpha` ($\\alpha$) を各層の基準チャンネル数に掛けることで、入出力の両方が $\\alpha$ 倍になり、計算量とパラメータ数を約 $\\alpha^2$ 倍に削減できます（例：$\\alpha=0.5$ で計算量は約 1/4）。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "最終特徴マップの縦横解像度（ρに依存）に関わらず1次元ベクトルへ圧縮する層",
+          "options": [
+            "GlobalAveragePooling2D",
+            "Flatten",
+            "MaxPooling2D",
+            "ZeroPadding2D"
+          ],
+          "answer": "GlobalAveragePooling2D",
+          "explanation": "MobileNet でも `GlobalAveragePooling2D` を採用しているため、Resolution Multiplier $\\rho$ によって入力解像度が変わっても後段の分類層のパラメータ数を変えずに処理できます。"
+        }
+      ],
+      "overall_explanation": "Width Multiplier（$\\alpha$：チャンネル幅）と Resolution Multiplier（$\\rho$：入力解像度）の役割と記号の対応は、次の EfficientNet の Compound Scaling（深さ $\\alpha$・幅 $\\beta$・解像度 $\\gamma$ の同時拡大）へ繋がる重要な前提知識です。"
+    },
+    {
+      "id": "s05_04",
+      "title": "PyTorch（torchvision方式）による Depthwise Conv（groups指定）と InvertedResidual",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch の公式実装（torchvision.models.mobilenetv2）に準拠した `InvertedResidual` クラスのコードである。PyTorch における Depthwise 畳み込みの表現方法（`groups` 引数）と、`forward` 内の残差接続判定に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "PyTorch には Keras の `DepthwiseConv2D` に相当する専用クラスがなく、`nn.Conv2d(in_channels, out_channels, kernel_size=3, groups=in_channels)` のように **`groups` を入力チャンネル数と一致させる** ことで Depthwise 畳み込みを実装します。",
+      "code_snippet": "import torch.nn as nn\n\nclass InvertedResidual(nn.Module):\n    def __init__(self, inp, oup, stride, expand_ratio):\n        super().__init__()\n        hidden_dim = int(round(inp * expand_ratio))\n        # 残差接続を使う条件: stride が 1 かつ 入力チャンネル == 出力チャンネル\n        self.use_res_connect = (stride == 1 and inp == oup)\n\n        layers_list = []\n        if expand_ratio != 1:\n            # ① 1x1 Pointwise 拡張層 (expand_ratio == 1 の最初のブロックでは省略)\n            layers_list.extend([\n                nn.Conv2d(inp, hidden_dim, kernel_size=1, bias=False),\n                nn.BatchNorm2d(hidden_dim),\n                nn.[ ア ](inplace=True),\n            ])\n        # ② 3x3 Depthwise 畳み込み（groups をチャンネル数と一致させる）\n        layers_list.extend([\n            nn.Conv2d(\n                hidden_dim, hidden_dim, kernel_size=3, stride=stride, padding=1,\n                groups=[ イ ], bias=False\n            ),\n            nn.BatchNorm2d(hidden_dim),\n            nn.[ ア ](inplace=True),\n            # ③ 1x1 Pointwise 圧縮層（Linear Bottleneck: 活性化関数を付けない）\n            nn.Conv2d(hidden_dim, [ ウ ], kernel_size=1, bias=False),\n            nn.BatchNorm2d([ ウ ]),\n        ])\n        self.conv = nn.Sequential(*layers_list)\n\n    def forward(self, x):\n        if self.use_res_connect:\n            return [ エ ]\n        else:\n            return self.conv(x)",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "MobileNet V2 で拡張層・Depthwise層の直後に使用する PyTorch の活性化関数",
+          "options": [
+            "ReLU6",
+            "Sigmoid",
+            "Tanh",
+            "Softmax"
+          ],
+          "answer": "ReLU6",
+          "explanation": "PyTorch では `nn.ReLU6(inplace=True)` を使用します。なお、③の圧縮層（Linear Bottleneck）の後ろにはあえて `nn.ReLU6` を置かない点も確認してください。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "nn.Conv2d を Depthwise 畳み込みとして動作させるための groups の値",
+          "options": [
+            "1",
+            "3",
+            "hidden_dim",
+            "oup"
+          ],
+          "answer": "hidden_dim",
+          "explanation": "PyTorch 最頻出の実装テクニックです。`nn.Conv2d(C, C, kernel_size=3, groups=C)` のように `groups` にその層の入力チャンネル数（ここでは `hidden_dim`）を指定すると、各チャンネルが独立して畳み込まれる Depthwise Convolution になります（デフォルトの `groups=1` が通常の畳み込みです）。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "③の圧縮層（Linear Bottleneck）および直後の BatchNorm2d の出力チャンネル数",
+          "options": [
+            "inp",
+            "oup",
+            "hidden_dim",
+            "expand_ratio"
+          ],
+          "answer": "oup",
+          "explanation": "最終の 1×1 畳み込みで、拡張された `hidden_dim` からブロックの出力チャンネル数 `oup` へと圧縮します。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "self.use_res_connect が True のときに forward が返す式",
+          "options": [
+            "x + self.conv(x)",
+            "x * self.conv(x)",
+            "torch.cat([x, self.conv(x)], dim=1)",
+            "self.conv(x)"
+          ],
+          "answer": "x + self.conv(x)",
+          "explanation": "条件を満たすときは入力 `x` にブロック出力 `self.conv(x)` を要素加算した `x + self.conv(x)` を返します。"
+        }
+      ],
+      "overall_explanation": "PyTorch で `nn.Conv2d(..., groups=in_channels)` が Depthwise 畳み込みを意味することは、MobileNet だけでなく次の EfficientNet の PyTorch 実装でもそのまま登場する必須知識です。また `expand_ratio == 1` の第1ブロックでは拡張用の 1×1 Conv をスキップする点も公式実装の特徴です。"
+    }
+  ]
+}

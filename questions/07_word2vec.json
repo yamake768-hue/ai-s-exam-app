@@ -1,0 +1,245 @@
+{
+  "chapter": "第7章：Word2Vec（Skip-gram）",
+  "questions": [
+    {
+      "id": "s07_01",
+      "title": "Skip-gram with Negative Sampling（SGNS）の Keras モデル実装",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "Word2Vec の Skip-gram with Negative Sampling（SGNS）を Keras Functional API で実装したコードである。中心語と周辺語（または負例語）のペアを入力とし、両単語の分散表現ベクトルの内積から「実際に共起する周辺語か否か」を二値分類する仕組みを踏まえ、空欄 [ ア ] 〜 [ エ ] に入る最も適切な記述を選べ。",
+      "context_note": "Skip-gram は「中心語から周辺語を予測する」モデルです。語彙数 V に対する通常の Softmax は計算コストが O(V) と膨大になるため、Negative Sampling では「正例（実際の周辺語）1個＋負例（ランダム抽出語）k個」に対する二値分類（内積 → Sigmoid → Binary Cross-Entropy）に置き換えて計算量を大幅に削減します。",
+      "code_snippet": "from tensorflow.keras import layers, Model\n\ndef build_skipgram_sgns(vocab_size=10000, embed_dim=300):\n    # 中心語 (target) と周辺語・負例語 (context) の単語ID入力: 各形状 (None, 1)\n    target_input = layers.Input(shape=(1,), name='target_input')\n    context_input = layers.Input(shape=(1,), name='context_input')\n\n    # 単語IDを密な分散表現ベクトルへ変換: (None, 1, embed_dim)\n    target_emb = layers.Embedding(\n        input_dim=vocab_size, output_dim=[ ア ], name='target_embedding'\n    )(target_input)\n    context_emb = layers.Embedding(\n        input_dim=vocab_size, output_dim=[ ア ], name='context_embedding'\n    )(context_input)\n\n    # 2つの単語ベクトルの内積を計算: (None, 1, 1) -> (None, 1)\n    dot_product = layers.[ イ ](axes=-1)([target_emb, context_emb])\n    dot_product = layers.Reshape((1,))(dot_product)\n\n    # 内積値を「正例（実際の周辺語）である確率 (0〜1)」へ変換\n    output = layers.Activation([ ウ ])(dot_product)\n\n    model = Model(inputs=[target_input, context_input], outputs=output)\n    model.compile(optimizer='adam', loss=[ エ ])\n    return model",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Embedding 層で単語を変換する分散表現ベクトルの次元数（output_dim）",
+          "options": [
+            "embed_dim",
+            "vocab_size",
+            "1",
+            "None"
+          ],
+          "answer": "embed_dim",
+          "explanation": "`layers.Embedding(input_dim=vocab_size, output_dim=embed_dim)` で、語彙数 `vocab_size` の各単語IDを `embed_dim` 次元（原論文では 300 次元等）の密ベクトルへ写像します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "中心語ベクトルと周辺語ベクトルの内積を計算する Keras レイヤー",
+          "options": [
+            "Dot",
+            "Add",
+            "Concatenate",
+            "MaxPooling1D"
+          ],
+          "answer": "Dot",
+          "explanation": "SGNS では中心語ベクトル $v_c$ と周辺語ベクトル $u_o$ の内積 $u_o^\\top v_c$ が大きいほど共起確率が高くなるよう学習するため、`layers.Dot(axes=-1)` を用います。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "内積値を正例 (1) / 負例 (0) の二値分類確率に変換する活性化関数",
+          "options": [
+            "'sigmoid'",
+            "'softmax'",
+            "'relu'",
+            "'tanh'"
+          ],
+          "answer": "'sigmoid'",
+          "explanation": "Negative Sampling は多クラス分類（`softmax`）を「正例か負例かの独立した二値分類」に近似する手法であるため、出力の活性化関数には **`'sigmoid'`** を用います。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "Negative Sampling の二値分類学習に用いる Keras の損失関数名",
+          "options": [
+            "'binary_crossentropy'",
+            "'categorical_crossentropy'",
+            "'mse'",
+            "'sparse_categorical_crossentropy'"
+          ],
+          "answer": "'binary_crossentropy'",
+          "explanation": "出力が 0〜1 の二値確率（正例ラベル=1、負例ラベル=0）であるため、損失関数には `'binary_crossentropy'` を指定します。"
+        }
+      ],
+      "overall_explanation": "Word2Vec（Skip-gram）の本質は「通常の Softmax（語彙数 V 全体の正規化）を避け、Negative Sampling（内積 → Sigmoid → Binary Cross-Entropy）で高速に学習する」点にあります。`Embedding` → `Dot(axes=-1)` → `Activation('sigmoid')` → `binary_crossentropy` の流れは Keras 実装問題の最頻出パターンです。"
+    },
+    {
+      "id": "s07_02",
+      "title": "Skip-gram ペア生成・Subsampling・Negative Sampling の 3/4 乗分布",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "Keras の前処理関数 `skipgrams` を用いた正例・負例ペアの生成、および Word2Vec 原論文（Mikolov et al., 2013）で提案された Subsampling（高頻度語の間引き）と Negative Sampling のノイズ分布を実装したコードである。空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "原論文では学習の高速化と表現品質向上のため、2つの確率的工夫が導入されました。① Subsampling：'the' などの高頻度語を確率 $P(w_i) = 1 - \\sqrt{t / f(w_i)}$ で破棄する。② Negative Sampling のノイズ分布：単語出現頻度（Unigram 分布）の 3/4 乗（$U(w)^{0.75}$）に比例する確率で負例を抽出する。",
+      "code_snippet": "import math\nfrom tensorflow.keras.preprocessing.sequence import skipgrams, make_sampling_table\n\ndef generate_sgns_pairs(sequence, vocab_size, window_size=2, neg_samples=4):\n    # 高頻度語を確率的に間引く（Subsampling）ためのサンプリングテーブルを作成\n    sampling_table = make_sampling_table(vocab_size, sampling_factor=1e-5)\n    # 中心語と前後 window_size 内の周辺語（ラベル1）および負例（ラベル0）のペアを生成\n    couples, labels = [ ア ](\n        sequence,\n        vocabulary_size=vocab_size,\n        window_size=window_size,\n        [ イ ]=neg_samples,\n        sampling_table=sampling_table\n    )\n    return couples, labels\n\ndef subsampling_discard_prob(word_freq_ratio, t=1e-5):\n    # 原論文の Subsampling: 出現割合 f(w) が高い語ほど高確率で学習対象から破棄する\n    return max(0.0, 1.0 - math.[ ウ ](t / word_freq_ratio))\n\ndef negative_sampling_weight(word_count):\n    # 原論文の Negative Sampling 分布 P_n(w) ∝ U(w)^(3/4) の重み付け\n    return word_count ** [ エ ]",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "単語ID列から Skip-gram 用の (中心語, 周辺語/負例語) ペアとラベルを生成する Keras 関数",
+          "options": [
+            "skipgrams",
+            "pad_sequences",
+            "TimeseriesGenerator",
+            "Tokenizer"
+          ],
+          "answer": "skipgrams",
+          "explanation": "`tf.keras.preprocessing.sequence.skipgrams` は、単語ID列から正例ペア（`label=1`）と負例ペア（`label=0`）を自動生成する Keras の専用ユーティリティ関数です。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "正例1ペアに対して生成する負例ペアの比率（個数）を指定する引数名",
+          "options": [
+            "negative_samples",
+            "batch_size",
+            "epochs",
+            "shuffle"
+          ],
+          "answer": "negative_samples",
+          "explanation": "`negative_samples` で正例1つに対する負例の個数を指定します（原論文では小規模データセットで 5〜20、大規模データセットで 2〜5 が推奨されています）。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Subsampling の破棄確率式 1 - √(t / f(w)) に用いる math 関数",
+          "options": [
+            "sqrt",
+            "log",
+            "exp",
+            "ceil"
+          ],
+          "answer": "sqrt",
+          "explanation": "原論文の Subsampling 破棄確率は $P(w_i) = 1 - \\sqrt{\\frac{t}{f(w_i)}}$（閾値 $t \\approx 10^{-5}$）と定義されるため、`math.sqrt` を使います。情報量の少ない高頻度語（the, a 等）を間引くことで、学習速度と低頻度語の精度がともに向上します。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "Negative Sampling のノイズ分布で単語出現頻度に掛ける指数（3/4乗）",
+          "options": [
+            "0.75",
+            "0.5",
+            "1.0",
+            "2.0"
+          ],
+          "answer": "0.75",
+          "explanation": "原論文の実験により、単純な出現頻度（1.0乗）や一様分布（0乗）よりも、**Unigram 分布の 3/4 乗（`0.75`）** に比例させることで低頻度語が負例に選ばれる確率が適度に引き上げられ、最も高い性能が得られることが示されています。"
+        }
+      ],
+      "overall_explanation": "Word2Vec 論文で頻出の数値・数式論点は、① Negative Sampling のノイズ分布の指数 **`0.75`（3/4乗）**、② Subsampling の破棄確率 **$1 - \\sqrt{t / f(w_i)}$**、③ Keras の `skipgrams(..., negative_samples=..., sampling_table=...)` の引数構成です。なお、計算量削減のもう1つの手法である **階層的ソフトマックス（Hierarchical Softmax：ハフマン木で $O(V) \\to O(\\log_2 V)$）** も名称と役割を押さえておきましょう。"
+    },
+    {
+      "id": "s07_03",
+      "title": "学習済み単語ベクトルの抽出・コサイン類似度と単語アナロジー演算",
+      "framework": "Keras",
+      "importance": 2,
+      "question": "学習済みの Keras Skip-gram モデルから単語の分散表現行列を取り出し、コサイン類似度の計算および「king - man + woman ≈ queen」のような単語アナロジー検索を行うコードである。空欄 [ ア ] 〜 [ エ ] に入る記述を選べ。",
+      "context_note": "Word2Vec の学習が完了すると、実際に利用するのは予測層ではなく `Embedding` 層が学習した重み行列（形状 `(vocab_size, embed_dim)`）です。単語間の意味的近さはベクトル長に依存しない「コサイン類似度」で評価し、意味の加減算（加法構成性）によってアナロジー推論が可能です。",
+      "code_snippet": "import numpy as np\n\ndef extract_word_vectors(model, layer_name='target_embedding'):\n    # 学習済みモデルから Embedding 層の重み行列 (vocab_size, embed_dim) を取得\n    weights = model.get_layer(layer_name).[ ア ]()[0]\n    return weights\n\ndef cosine_similarity(vec_a, vec_b):\n    # 2つの単語ベクトルのコサイン類似度 (a・b) / (||a|| * ||b||)\n    dot_val = np.[ イ ](vec_a, vec_b)\n    norm_a = np.linalg.norm(vec_a)\n    norm_b = np.linalg.norm(vec_b)\n    return dot_val / (norm_a * norm_b)\n\ndef find_analogy_word(embeddings, word_to_id, id_to_word, a='king', b='man', c='woman'):\n    # 「king - man + woman ≈ queen」の加法構成性に基づくターゲットベクトル\n    target_vec = embeddings[word_to_id[a]] [ ウ ] embeddings[word_to_id[b]] + embeddings[word_to_id[c]]\n    # 全単語ベクトルを L2 正規化して一括でコサイン類似度を算出\n    norms = np.linalg.norm(embeddings, axis=1, keepdims=True)\n    normed_emb = embeddings / (norms + 1e-8)\n    normed_target = target_vec / (np.linalg.norm(target_vec) + 1e-8)\n    sims = normed_emb @ normed_target\n    # 元の入力単語 (a, b, c) 自身を除外して最大類似度の単語IDを返す\n    for w in (a, b, c):\n        sims[word_to_id[w]] = -1.0\n    best_id = int(np.[ エ ](sims))\n    return id_to_word[best_id]",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Keras の指定レイヤーから学習済み重み（NumPy配列のリスト）を取得するメソッド",
+          "options": [
+            "get_weights",
+            "get_config",
+            "predict",
+            "summary"
+          ],
+          "answer": "get_weights",
+          "explanation": "Keras レイヤーの重みパラメータを取り出すメソッドは `get_weights()` です。`Embedding` 層の重みリストの 0 番目 `[0]` が形状 `(vocab_size, embed_dim)` の単語埋め込み行列になります。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "2つの1次元単語ベクトルの内積を計算する NumPy 関数",
+          "options": [
+            "dot",
+            "concatenate",
+            "argmax",
+            "mean"
+          ],
+          "answer": "dot",
+          "explanation": "コサイン類似度の分子は2ベクトルの内積なので `np.dot(vec_a, vec_b)` を用います。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "「king から man の意味を引き、woman を足す」演算子",
+          "options": [
+            "-",
+            "+",
+            "*",
+            "/"
+          ],
+          "answer": "-",
+          "explanation": "Word2Vec の分散表現空間では意味的な関係がベクトル差として表現されるため、`vec(king) - vec(man) + vec(woman)` のように引き算 `-` と足し算 `+` でアナロジー推論を行います。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "全語彙とのコサイン類似度配列 sims から、類似度が最大の単語インデックスを取り出す関数",
+          "options": [
+            "argmax",
+            "argmin",
+            "argsort",
+            "max"
+          ],
+          "answer": "argmax",
+          "explanation": "最大値そのもの（`np.max`）ではなく、最大値をとる単語の ID（インデックス）が必要なので `np.argmax(sims)` を用います。"
+        }
+      ],
+      "overall_explanation": "Word2Vec には **Skip-gram（中心語 → 周辺語）** と **CBOW（周辺語 → 中心語）** の2種類があります。S級シラバスは Skip-gram が主対象ですが、CBOW との違い（CBOW は周辺語の平均をとるため高速・高頻度語に強い／Skip-gram は1語ずつ予測するため低頻度語や小規模データでも精度が高い）も対比で押さえておきましょう。"
+    },
+    {
+      "id": "s07_04",
+      "title": "PyTorch による Skip-gram with Negative Sampling（SGNS）と対数シグモイド損失",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch で Skip-gram with Negative Sampling（SGNS）の目的関数 $\\log \\sigma(u_o^\\top v_c) + \\sum_{k=1}^{K} \\log \\sigma(-u_k^\\top v_c)$ をそのまま実装したコードである。正例・負例の内積計算と符号反転、および損失化に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "SGNS では、中心語用の `in_embed` と周辺語・負例用の `out_embed` の2つの埋め込みテーブルを持ちます。正例は内積を大きくしたいので $\\log \\sigma(+u_o^\\top v_c)$、負例は内積を小さくしたいので符号を反転した $\\log \\sigma(-u_k^\\top v_c)$ を計算し、全体の和の負の平均を損失として最小化します。",
+      "code_snippet": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass SkipGramNegSampling(nn.Module):\n    def __init__(self, vocab_size, embed_dim):\n        super().__init__()\n        # 中心語用 (in) と周辺語・負例用 (out) の2つの埋め込み行列\n        self.in_embed = nn.[ ア ](vocab_size, embed_dim)\n        self.out_embed = nn.[ ア ](vocab_size, embed_dim)\n\n    def forward(self, target_ids, pos_context_ids, neg_context_ids):\n        # target_ids: (B,), pos_context_ids: (B,), neg_context_ids: (B, K)\n        v_c = self.in_embed(target_ids)          # (B, D)\n        u_pos = self.out_embed(pos_context_ids)  # (B, D)\n        u_neg = self.out_embed(neg_context_ids)  # (B, K, D)\n\n        # ① 正例の内積スコア (B,) と log σ(v_c・u_pos)\n        pos_score = torch.sum(v_c * u_pos, dim=[ イ ])\n        pos_loss = F.logsigmoid(pos_score)\n\n        # ② 負例の内積スコア (B, K): バッチ行列積 (B, K, D) × (B, D, 1) -> (B, K)\n        neg_score = torch.bmm(u_neg, v_c.unsqueeze(2)).squeeze(2)\n        # 負例の内積は小さくしたいため符号を反転して log σ(-v_c・u_neg) の和をとる\n        neg_loss = torch.sum(F.logsigmoid([ ウ ]), dim=1)\n\n        # 対数尤度の最大化を損失最小化に変換（負の平均）\n        loss = [ エ ](pos_loss + neg_loss)\n        return loss",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "単語IDを埋め込みベクトルに変換する PyTorch の層",
+          "options": [
+            "Embedding",
+            "Linear",
+            "LSTM",
+            "Conv1d"
+          ],
+          "answer": "Embedding",
+          "explanation": "PyTorch で単語ID（整数インデックス）からベクトルを引き出すルックアップ層は `nn.Embedding(vocab_size, embed_dim)` です。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "(B, D) 同士の要素積 v_c * u_pos から各サンプルの内積 (B,) を得るための sum の dim",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "-2"
+          ],
+          "answer": "1",
+          "explanation": "テンソル形状 `(B, D)` のうち、埋め込み次元 `D`（インデックス `1`）に沿って和をとることで、バッチ内の各ペアごとの内積 `(B,)` が求まります。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "負例の内積スコア neg_score に対して F.logsigmoid に渡す引数",
+          "options": [
+            "-neg_score",
+            "neg_score",
+            "1 - neg_score",
+            "torch.abs(neg_score)"
+          ],
+          "answer": "-neg_score",
+          "explanation": "シグモイド関数の性質 $1 - \\sigma(x) = \\sigma(-x)$ より、負例（ラベル 0）の対数確率は $\\log(1 - \\sigma(u_k^\\top v_c)) = \\log \\sigma(-u_k^\\top v_c)$ となるため、`-neg_score` を渡します。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "対数尤度 (pos_loss + neg_loss) を最小化対象の損失に変換する関数",
+          "options": [
+            "-torch.mean",
+            "torch.mean",
+            "torch.sum",
+            "-torch.max"
+          ],
+          "answer": "-torch.mean",
+          "explanation": "`F.logsigmoid(...)` は常に 0 以下の対数確率（大きいほど良い）を返すため、最小化すべき損失（正の値）にするにはマイナスを付けて平均する `-torch.mean(pos_loss + neg_loss)` とします。"
+        }
+      ],
+      "overall_explanation": "PyTorch での SGNS 実装は、原論文の目的関数 $\\log \\sigma(u_o^\\top v_c) + \\sum_{k=1}^K \\log \\sigma(-u_k^\\top v_c)$ がコードに直結しています。特に負例側の `-neg_score` と、`torch.bmm(u_neg, v_c.unsqueeze(2))` によるバッチ行列積の形状変化 `(B, K, D) × (B, D, 1) -> (B, K, 1)` を確実に追えるようにしておきましょう。"
+    }
+  ]
+}

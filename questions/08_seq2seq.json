@@ -1,0 +1,245 @@
+{
+  "chapter": "第8章：seq2seq（Encoder-Decoder）",
+  "questions": [
+    {
+      "id": "s08_01",
+      "title": "Keras Functional API による seq2seq 学習モデル（LSTM 状態引き継ぎと Teacher Forcing）",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "Keras 公式サンプルに準拠した seq2seq（Encoder-Decoder）学習モデルの実装コードである。Encoder の最終内部状態を Decoder の初期状態へ引き渡す設定と、学習時（Teacher Forcing）の出力形式に注意し、空欄 [ ア ] 〜 [ エ ] に入る最も適切な記述を選べ。",
+      "context_note": "seq2seq は可変長の入力系列を可変長の出力系列へ変換するモデルです。Encoder 側 LSTM は入力文全体を読み込んで最終時刻の隠れ状態・セル状態 `[state_h, state_c]`（固定長ベクトル）のみを出力し、Decoder 側 LSTM はそれを `initial_state` として受け取り、全時刻の出力系列を返します。",
+      "code_snippet": "from tensorflow.keras import layers, Model\n\ndef build_seq2seq_train_model(num_encoder_tokens, num_decoder_tokens, latent_dim=256):\n    # --- Encoder ---\n    encoder_inputs = layers.Input(shape=(None, num_encoder_tokens))\n    # 出力は破棄し、最終時刻の隠れ状態 state_h とセル状態 state_c を取得\n    encoder_lstm = layers.LSTM(latent_dim, [ ア ]=True)\n    _, state_h, state_c = encoder_lstm(encoder_inputs)\n    encoder_states = [state_h, state_c]\n\n    # --- Decoder（学習時は Teacher Forcing のため正解ターゲット系列を1時刻ずらして入力） ---\n    decoder_inputs = layers.Input(shape=(None, num_decoder_tokens))\n    # 全時刻の出力系列 (None, T_out, latent_dim) と最終状態の両方を返せる設定にする\n    decoder_lstm = layers.LSTM(latent_dim, [ イ ]=True, return_state=True)\n    decoder_outputs, _, _ = decoder_lstm(decoder_inputs, [ ウ ]=encoder_states)\n\n    # 各時刻ごとにターゲット語彙サイズの確率分布を出力\n    decoder_dense = layers.Dense(num_decoder_tokens, activation=[ エ ])\n    decoder_outputs = decoder_dense(decoder_outputs)\n\n    model = Model([encoder_inputs, decoder_inputs], decoder_outputs)\n    return model",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Encoder 側 LSTM から最終の隠れ状態 state_h とセル状態 state_c を返すための引数",
+          "options": [
+            "return_state",
+            "return_sequences",
+            "go_backwards",
+            "stateful"
+          ],
+          "answer": "return_state",
+          "explanation": "`return_state=True` を指定することで、LSTM の戻り値が `(encoder_outputs, state_h, state_c)` の3要素になり、思考ベクトル（文脈状態）を Decoder へ渡せます。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Decoder 側 LSTM で最終時刻だけでなく全時刻の出力系列を返すための引数",
+          "options": [
+            "return_sequences",
+            "return_state",
+            "unroll",
+            "time_major"
+          ],
+          "answer": "return_sequences",
+          "explanation": "Decoder は出力文の各時刻ごとに次単語を予測する必要があるため、`return_sequences=True` として 3次元テンソル `(batch, T_out, latent_dim)` を出力させます。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Decoder 側 LSTM に Encoder の最終状態 encoder_states を初期状態として渡すキーワード引数",
+          "options": [
+            "initial_state",
+            "input_shape",
+            "training",
+            "mask"
+          ],
+          "answer": "initial_state",
+          "explanation": "Keras の RNN / LSTM レイヤー呼び出し時に `decoder_lstm(decoder_inputs, initial_state=encoder_states)` と渡すことで、Encoder の最終 `[state_h, state_c]` を Decoder の初期状態にセットできます。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "各時刻でターゲット語彙全体に対する単語の出現確率を出力する活性化関数",
+          "options": [
+            "'softmax'",
+            "'sigmoid'",
+            "'relu'",
+            "'tanh'"
+          ],
+          "answer": "'softmax'",
+          "explanation": "各時刻で語彙 `num_decoder_tokens` の中から1単語を分類予測する多クラス分類であるため、`'softmax'` を指定します。"
+        }
+      ],
+      "overall_explanation": "Keras の seq2seq 実装では、`return_state=True`（Encoder/Decoder双方）、`return_sequences=True`（Decoder側）、`initial_state=encoder_states` の3点セットがS級 NLP 分野の超頻出ポイントです。なお学習時の Teacher Forcing では、`decoder_inputs`（`<BOS>, w1, w2`）に対して `decoder_targets` は1ステップ先の正解（`w1, w2, <EOS>`）を与えます。"
+    },
+    {
+      "id": "s08_02",
+      "title": "seq2seq 推論（Inference）モデルの分離と自己回帰デコーディング",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "学習済みの seq2seq レイヤーを再利用して推論用の Encoder / Decoder モデルを分離構築し、1トークンずつ自己回帰的に文章を生成する Keras コードである。学習時との違い（正解系列が使えない点と状態のステップ更新）を踏まえ、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "推論時は正解ターゲット系列が存在しないため、学習モデルをそのまま使えません。① 入力文を1回だけ Encoder に通して初期状態 `[h, c]` を得る、② `<BOS>` トークンと状態 `[h, c]` を推論用 Decoder に入れて次単語を予測し、予測した単語と更新された `[h, c]` を次ステップへ渡すループを `<EOS>` が出るまで繰り返します。",
+      "code_snippet": "import numpy as np\nfrom tensorflow.keras import layers, Model\n\ndef build_inference_models(encoder_inputs, encoder_states, decoder_inputs,\n                           decoder_lstm, decoder_dense, latent_dim=256):\n    # ① 推論用 Encoder: 入力文から最終状態 [state_h, state_c] を出力する\n    encoder_model = Model(encoder_inputs, [ ア ])\n\n    # ② 推論用 Decoder: 1時刻分の入力と直前の状態を受け取り、次単語確率と新状態を返す\n    decoder_state_input_h = layers.Input(shape=(latent_dim,))\n    decoder_state_input_c = layers.Input(shape=(latent_dim,))\n    decoder_states_inputs = [decoder_state_input_h, decoder_state_input_c]\n\n    dec_outputs, state_h, state_c = decoder_lstm(\n        decoder_inputs, initial_state=decoder_states_inputs\n    )\n    dec_states = [state_h, state_c]\n    dec_outputs = decoder_dense(dec_outputs)\n    decoder_model = Model(\n        [decoder_inputs] + decoder_states_inputs,\n        [dec_outputs] + dec_states\n    )\n    return encoder_model, decoder_model\n\ndef decode_sequence(input_seq, encoder_model, decoder_model,\n                    bos_idx, eos_idx, num_decoder_tokens, max_len=50):\n    # 入力文をエンコードして初期状態を取得\n    states_value = encoder_model.predict(input_seq)\n    # デコーダの最初の入力として開始トークン (<BOS>) の One-Hot を用意\n    target_seq = np.zeros((1, 1, num_decoder_tokens))\n    target_seq[0, 0, [ イ ]] = 1.0\n\n    decoded_ids = []\n    for _ in range(max_len):\n        output_tokens, h, c = decoder_model.predict([target_seq] + states_value)\n        # 最も確率の高い単語IDを選択（Greedy Decoding）\n        sampled_idx = int(np.[ ウ ](output_tokens[0, -1, :]))\n        if sampled_idx == eos_idx:\n            break\n        decoded_ids.append(sampled_idx)\n        # 予測した単語を次ステップの入力にし、更新された内部状態を引き継ぐ\n        target_seq = np.zeros((1, 1, num_decoder_tokens))\n        target_seq[0, 0, sampled_idx] = 1.0\n        states_value = [ エ ]\n    return decoded_ids",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "推論用 Encoder モデル（encoder_model）の出力に指定する変数",
+          "options": [
+            "encoder_states",
+            "encoder_inputs",
+            "decoder_inputs",
+            "latent_dim"
+          ],
+          "answer": "encoder_states",
+          "explanation": "推論用 Encoder は入力系列を受け取って最終の内部状態 `[state_h, state_c]`（`encoder_states`）を返すモデルとして定義します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "デコード開始時（1ステップ目）に target_seq で 1.0 に立てるトークンのインデックス",
+          "options": [
+            "bos_idx",
+            "eos_idx",
+            "0",
+            "-1"
+          ],
+          "answer": "bos_idx",
+          "explanation": "推論時のデコーダには最初に文頭を表す開始トークン `<BOS>`（`bos_idx`）を入力し、文末トークン `<EOS>`（`eos_idx`）が出力されたら生成を終了します。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "次単語の確率分布 output_tokens[0, -1, :] から最大確率の単語IDを選ぶ NumPy 関数",
+          "options": [
+            "argmax",
+            "argmin",
+            "mean",
+            "sum"
+          ],
+          "answer": "argmax",
+          "explanation": "Greedy（貪欲法）デコーディングでは、各ステップで確率が最大となる単語IDを `np.argmax` で選択します（なお、Sutskever 原論文では上位 B 候補を並列保持して探索する **ビームサーチ（Beam Search）** が用いられました）。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "次のステップへ引き継ぐために states_value へ代入する更新後の状態リスト",
+          "options": [
+            "[h, c]",
+            "[c, h]",
+            "states_value",
+            "None"
+          ],
+          "answer": "[h, c]",
+          "explanation": "推論用 Decoder が出力した最新の隠れ状態 `h` とセル状態 `c` を `[h, c]` の順で `states_value` に上書きすることで、1時刻前の記憶を保ったまま次の単語を生成できます。"
+        }
+      ],
+      "overall_explanation": "Keras 公式チュートリアルの seq2seq 実装では、学習済み `decoder_lstm` と `decoder_dense` のインスタンスをそのまま流用して `encoder_model` と `decoder_model` に組み直す構造が特徴的です。学習時（Teacher Forcing で一括処理）と推論時（1単語ずつ `[h, c]` を更新する自己回帰ループ）の違いを明確に区別しておきましょう。"
+    },
+    {
+      "id": "s08_03",
+      "title": "seq2seq 原論文の入力逆順化・Embedding マスキングと Attention 拡張（Keras）",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "seq2seq 原論文（Sutskever et al., 2014）で翻訳精度を大きく高めた入力系列の前処理テクニック、および基本 seq2seq の課題（固定長ベクトルへの情報圧縮ボトルネック）を解消する Attention 付き seq2seq の Keras 実装である。空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "① Sutskever 原論文では、入力文の単語順を「逆順」にして Encoder へ渡すことで、入力先頭と出力先頭の距離が縮まり長文の翻訳精度が劇的に改善しました。② パディングID (0) を無視するには `Embedding(..., mask_zero=True)` を使います。③ Attention 付き seq2seq では Encoder の全時刻出力を保持し、Decoder の各時刻出力を Query としてコンテキストベクトルを動的に計算します。",
+      "code_snippet": "from tensorflow.keras import layers, Model\n\ndef reverse_source_sequence(src_tokens):\n    # Sutskever et al. (2014) 原論文の工夫:\n    # 入力文の単語順を逆順にして Encoder に渡す（出力文は正順のまま）\n    return src_tokens[[ ア ]]\n\ndef build_attention_seq2seq(src_vocab, tgt_vocab, embed_dim=256, latent_dim=512):\n    enc_inputs = layers.Input(shape=(None,))\n    # パディングトークン (ID=0) を後続の LSTM 計算等から除外する設定\n    enc_emb = layers.Embedding(src_vocab, embed_dim, [ イ ]=True)(enc_inputs)\n    # Attention で Encoder の全時刻状態を参照するため return_sequences=True とする\n    enc_outputs, state_h, state_c = layers.LSTM(\n        latent_dim, return_sequences=True, return_state=True\n    )(enc_emb)\n\n    dec_inputs = layers.Input(shape=(None,))\n    dec_emb = layers.Embedding(tgt_vocab, embed_dim, [ イ ]=True)(dec_inputs)\n    dec_outputs, _, _ = layers.LSTM(\n        latent_dim, return_sequences=True, return_state=True\n    )(dec_emb, initial_state=[state_h, state_c])\n\n    # Luong 型（内積）Attention: Query=dec_outputs, Value/Key=enc_outputs\n    context_vector = layers.[ ウ ]()([dec_outputs, enc_outputs])\n    # Decoder 出力とコンテキストベクトルを特徴次元（末尾）で結合して分類層へ渡す\n    combined = layers.Concatenate(axis=[ エ ])([dec_outputs, context_vector])\n    logits = layers.Dense(tgt_vocab, activation='softmax')(combined)\n    return Model([enc_inputs, dec_inputs], logits)",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Python のスライス記法で入力トークン列 src_tokens を逆順にする記述",
+          "options": [
+            "::-1",
+            "::1",
+            "1:",
+            ":-1"
+          ],
+          "answer": "::-1",
+          "explanation": "原論文では入力文のみを逆順（`src_tokens[::-1]`：例 `A B C -> C B A`）にして Encoder に通します。これにより `A` が入力の末尾・出力の先頭に位置して時間的距離が最小になり、初期の勾配伝播と長文翻訳の精度（BLEU）が大幅に向上しました。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Keras の Embedding 層でパディングID (0) をマスク対象として扱う引数名",
+          "options": [
+            "mask_zero",
+            "trainable",
+            "return_state",
+            "use_bias"
+          ],
+          "answer": "mask_zero",
+          "explanation": "`mask_zero=True` を指定すると、入力中の `0` がパディングとみなされ、後続の `LSTM` や `Attention` 層にマスク情報が自動伝播されて余計な計算・影響を防ぎます。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Query と Value から内積ベース（Luong型）のコンテキストベクトルを算出する Keras レイヤー",
+          "options": [
+            "Attention",
+            "Add",
+            "BatchNormalization",
+            "GlobalAveragePooling1D"
+          ],
+          "answer": "Attention",
+          "explanation": "Keras には Luong 型（Dot-product）の `layers.Attention()` と、Bahdanau 型（加法注意）の `layers.AdditiveAttention()` が用意されています。どちらも入力リストに `[query, value]`（`[dec_outputs, enc_outputs]`）を渡します。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "dec_outputs と context_vector（各形状 (N, T_out, latent_dim)）を特徴次元で結合する axis",
+          "options": [
+            "-1",
+            "0",
+            "1",
+            "-2"
+          ],
+          "answer": "-1",
+          "explanation": "系列テンソル `(N, T_out, D)` の特徴次元は末尾なので `axis=-1`（または `2`）で結合し、形状 `(N, T_out, 2 * latent_dim)` にして最終の `Dense` 層へ渡します。"
+        }
+      ],
+      "overall_explanation": "Sutskever et al. (2014) 原論文の必須キーワードは「①4層 Deep LSTM（1000次元）」「②**入力文の逆順化（Reverse）**」「③推論時の**ビームサーチ（Beam Search）**」です。また、固定長ベクトル1本に押し込むボトルネックの解決策である Attention 付き seq2seq（Encoder 側も `return_sequences=True` にして全時刻出力を使う点）は、この後の Transformer への橋渡しとしても極めて重要です。"
+    },
+    {
+      "id": "s08_04",
+      "title": "PyTorch による seq2seq（Encoder / Decoder / Teacher Forcing 制御・ignore_index）",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch で seq2seq の `Encoder`・`Decoder`・`Seq2Seq` クラスおよび損失関数を実装したコードである。1時刻分の次元調整、確率 `teacher_forcing_ratio` に基づく次入力トークンの切り替え、およびパディング無視の損失設定に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "PyTorch の `nn.LSTM(..., batch_first=True)` は 3次元入力 `(N, seq_len, embed_dim)` を受け取り、`output, (hidden, cell)` を返します。学習時の Teacher Forcing では、一定確率で正解ターゲット `trg[:, t]` を次ステップの入力に使い、残りの確率ではモデル自身の直前予測 `top1` を使います。",
+      "code_snippet": "import random\nimport torch\nimport torch.nn as nn\n\nclass Encoder(nn.Module):\n    def __init__(self, vocab_size, embed_dim, hidden_dim, num_layers=2):\n        super().__init__()\n        self.embedding = nn.Embedding(vocab_size, embed_dim, padding_idx=0)\n        self.lstm = nn.LSTM(embed_dim, hidden_dim, num_layers=num_layers, batch_first=True)\n\n    def forward(self, src):\n        embedded = self.embedding(src)  # (N, src_len, embed_dim)\n        _, (hidden, cell) = self.lstm(embedded)\n        return hidden, cell\n\nclass Decoder(nn.Module):\n    def __init__(self, vocab_size, embed_dim, hidden_dim, num_layers=2):\n        super().__init__()\n        self.embedding = nn.Embedding(vocab_size, embed_dim, padding_idx=0)\n        self.lstm = nn.LSTM(embed_dim, hidden_dim, num_layers=num_layers, batch_first=True)\n        self.fc_out = nn.Linear(hidden_dim, vocab_size)\n\n    def forward(self, input_token, hidden, cell):\n        # input_token: (N,) -> 系列長 1 の次元を追加して (N, 1) にする\n        input_token = input_token.[ ア ](1)\n        embedded = self.embedding(input_token)                 # (N, 1, embed_dim)\n        output, (hidden, cell) = self.lstm(embedded, (hidden, cell))\n        prediction = self.fc_out(output.squeeze(1))            # (N, vocab_size)\n        return prediction, hidden, cell\n\nclass Seq2Seq(nn.Module):\n    def __init__(self, encoder, decoder):\n        super().__init__()\n        self.encoder = encoder\n        self.decoder = decoder\n\n    def forward(self, src, trg, teacher_forcing_ratio=0.5):\n        batch_size, trg_len = trg.shape\n        vocab_size = self.decoder.fc_out.out_features\n        outputs = torch.zeros(batch_size, trg_len, vocab_size, device=src.device)\n\n        hidden, cell = self.encoder(src)\n        input_token = trg[:, 0]  # <BOS> トークン\n\n        for t in range(1, trg_len):\n            output, hidden, cell = self.decoder(input_token, hidden, cell)\n            outputs[:, t, :] = output\n            top1 = output.argmax(dim=1)\n            use_tf = random.random() < teacher_forcing_ratio\n            input_token = [ イ ] if use_tf else [ ウ ]\n        return outputs\n\n# 損失関数: パディングトークン (ID=0) を損失計算から除外する\ncriterion = nn.CrossEntropyLoss([ エ ]=0)",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "形状 (N,) のトークンIDにサイズ1の次元を挿入して (N, 1) にする PyTorch メソッド",
+          "options": [
+            "unsqueeze",
+            "squeeze",
+            "flatten",
+            "transpose"
+          ],
+          "answer": "unsqueeze",
+          "explanation": "`nn.LSTM(..., batch_first=True)` に渡すため、`(N,)` にインデックス 1 の次元を足して `(N, 1)` に変換するのが `unsqueeze(1)` です（逆に出力からサイズ1の次元を取り除くのが `squeeze(1)` です）。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Teacher Forcing を使用する（use_tf が True）ときに次ステップへ渡す入力トークン",
+          "options": [
+            "trg[:, t]",
+            "trg[:, 0]",
+            "src[:, t]",
+            "top1"
+          ],
+          "answer": "trg[:, t]",
+          "explanation": "Teacher Forcing が有効なときは、モデルの予測誤差が連鎖して学習が不安定になるのを防ぐため、時刻 `t` の正解ターゲット単語 `trg[:, t]` を強制的に次の入力に与えます。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Teacher Forcing を使わない（use_tf が False）ときに次ステップへ渡す入力トークン",
+          "options": [
+            "top1",
+            "trg[:, t]",
+            "output",
+            "hidden"
+          ],
+          "answer": "top1",
+          "explanation": "Teacher Forcing を使わないときは推論時と同様に、直前にモデル自身が最も確率が高いと予測した単語ID `top1`（`output.argmax(dim=1)`）を次の入力にします。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "nn.CrossEntropyLoss でパディングID (0) を損失計算から無視する引数名",
+          "options": [
+            "ignore_index",
+            "padding_idx",
+            "mask_zero",
+            "reduction"
+          ],
+          "answer": "ignore_index",
+          "explanation": "PyTorch の頻出引っかけポイントです。`nn.Embedding` では **`padding_idx=0`**、`nn.CrossEntropyLoss` では **`ignore_index=0`** を指定します（Keras の `mask_zero=True` とも対比して覚えましょう）。"
+        }
+      ],
+      "overall_explanation": "PyTorch 版の seq2seq では、①`unsqueeze(1)` / `squeeze(1)` による 1ステップ分の系列次元操作、②`teacher_forcing_ratio` による `trg[:, t]` と `top1` の切り替え、③`nn.Embedding(padding_idx=0)` と `nn.CrossEntropyLoss(ignore_index=0)` の引数名の違い、の3点が特に重要です。"
+    }
+  ]
+}

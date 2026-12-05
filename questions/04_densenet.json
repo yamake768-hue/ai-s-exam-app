@@ -1,0 +1,233 @@
+{
+  "chapter": "第4章：DenseNet",
+  "questions": [
+    {
+      "id": "s04_01",
+      "title": "DenseNet の Dense Layer（Bottleneck 構造：4k → k）とチャンネル連結",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "DenseNet-BC（Bottleneck + Compression）を構成する1層分の処理単位（Dense Layer / Conv Block）の Keras 実装である。Growth Rate（成長率 k）と 1×1 Bottleneck の出力チャンネル数（4k）、および出力の結合方法に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "DenseNet は ResNet の要素加算（Add）とは異なり、過去のすべての層から得た特徴マップをチャンネル方向に結合（Concatenate）し続けることで、少ないパラメータで高い特徴再利用性を実現します。各層は新しく `growth_rate` (k) チャンネルだけを生成し、計算量削減のため 3×3 畳み込みの前に `1×1 Conv (4 * growth_rate)` を挟みます。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef dense_layer(x, growth_rate=32):\n    # Bottleneck (DenseNet-B): BN -> ReLU -> 1x1 Conv (出力チャンネルは 4 * growth_rate)\n    out = layers.BatchNormalization()(x)\n    out = layers.ReLU()(out)\n    out = layers.Conv2D([ ア ], (1, 1), strides=(1, 1), padding='same', use_bias=False)(out)\n\n    # 特徴抽出: BN -> ReLU -> 3x3 Conv (新しく growth_rate チャンネルだけ生成)\n    out = layers.BatchNormalization()(out)\n    out = layers.ReLU()(out)\n    out = layers.Conv2D([ イ ], (3, 3), strides=(1, 1), padding='same', use_bias=False)(out)\n\n    # 入力 x（これまでの全特徴マップ）と新しい出力 out をチャンネル方向に結合\n    x = layers.[ ウ ](axis=[ エ ])([x, out])\n    return x",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "DenseNet-B の 1×1 Bottleneck 層で指定する出力チャンネル数",
+          "options": [
+            "growth_rate",
+            "2 * growth_rate",
+            "4 * growth_rate",
+            "growth_rate // 4"
+          ],
+          "answer": "4 * growth_rate",
+          "explanation": "DenseNet 原論文（DenseNet-B）では、入力チャンネル数が累積して非常に大きくなるため、3×3 畳み込みの前に 1×1 畳み込みで常に `4 * growth_rate`（4k、k=32 なら 128ch）へ次元削減します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "3×3 畳み込み層が新しく生成する特徴マップのチャンネル数",
+          "options": [
+            "growth_rate",
+            "4 * growth_rate",
+            "x.shape[-1]",
+            "64"
+          ],
+          "answer": "growth_rate",
+          "explanation": "各 Dense Layer が追加生成するチャンネル数がハイパーパラメータ `growth_rate`（k、DenseNet-121 等では k=32）です。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "これまでの特徴マップ x と新規特徴マップ out を結合する Keras レイヤー",
+          "options": [
+            "Add",
+            "Concatenate",
+            "Multiply",
+            "Average"
+          ],
+          "answer": "Concatenate",
+          "explanation": "ResNet は `Add`（足し算）ですが、DenseNet は以前の特徴マップをそのまま保持して積み上げるため `Concatenate`（連結）を使います。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "Keras（channels_last）でチャンネル方向に結合するための axis 指定",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "-1"
+          ],
+          "answer": "-1",
+          "explanation": "Keras の画像テンソル `(N, H, W, C)` のチャンネル次元は末尾なので `axis=-1`（または `3`）を指定します。"
+        }
+      ],
+      "overall_explanation": "DenseNet の核心は「`BN -> ReLU -> 1×1 Conv (4k)` → `BN -> ReLU -> 3×3 Conv (k)` → `Concatenate(axis=-1)([x, out])`」の1セットです。特に ResNet の `Add` との対比と、Bottleneck の `4 * growth_rate` は頻出ポイントです。"
+    },
+    {
+      "id": "s04_02",
+      "title": "Dense Block の構成とチャンネル数の増加計算（k0 + k × L）",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "Dense Block を構成する Keras コードと、DenseNet-121 の各ブロック設定である。ブロック内を L 層通過したときの出力チャンネル数の変化法則（k0 + k × L）を理解し、空欄 [ ア ] 〜 [ ウ ] を埋めよ。",
+      "context_note": "1つの Dense Block 内では、縦横の空間解像度（H, W）は一切変化せず、層を1つ通るたびにチャンネル数だけが `growth_rate` (k) ずつ線形に増加します。入力チャンネル数が k0、ブロック内層数が L のとき、ブロック出力のチャンネル数は `k0 + k * L` になります。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef dense_block(x, num_layers, growth_rate=32):\n    # Dense Block 内では縦横サイズを変えず、num_layers 回だけ dense_layer を反復する\n    for _ in range(num_layers):\n        out = layers.BatchNormalization()(x)\n        out = layers.ReLU()(out)\n        out = layers.Conv2D(4 * growth_rate, (1, 1), padding='same', use_bias=False)(out)\n        out = layers.BatchNormalization()(out)\n        out = layers.ReLU()(out)\n        out = layers.Conv2D(growth_rate, (3, 3), padding=[ ア ], use_bias=False)(out)\n        x = layers.Concatenate(axis=-1)([x, out])\n    return x\n\n# DenseNet-121 の 4つの Dense Block の層数構成は [6, 12, [ イ ], 16] である\n# 例: Stem 出力が (56, 56, 64) で growth_rate=32 のとき、\n# 最初の Dense Block (num_layers=6) を通過した直後のチャンネル数は [ ウ ] になる",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Dense Block 内で連結可能なように縦横サイズを維持する padding 指定",
+          "options": [
+            "'same'",
+            "'valid'",
+            "'causal'",
+            "0"
+          ],
+          "answer": "'same'",
+          "explanation": "すべての層の出力をチャンネル方向に連結（Concatenate）するには縦横サイズ `(H, W)` が完全に一致している必要があるため、`padding='same'` が必須です。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "DenseNet-121 の3番目の Dense Block（Dense Block 3）に含まれる層数",
+          "options": [
+            "12",
+            "18",
+            "24",
+            "32"
+          ],
+          "answer": "24",
+          "explanation": "DenseNet-121 のブロック層数は `[6, 12, 24, 16]` です（各層に 1×1 と 3×3 の2つの Conv があるため、Stem 1 + (6+12+24+16)×2 + Transition 3 + FC 1 = 1 + 116 + 3 + 1 = 121層になります）。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "入力 64ch・growth_rate=32 の Dense Block（6層）通過後のチャンネル数",
+          "options": [
+            "192",
+            "224",
+            "256",
+            "384"
+          ],
+          "answer": "256",
+          "explanation": "Dense Block 出力のチャンネル数は `k0 + k * L` で求まります。入力 `64` に `32 × 6 = 192` が連結されるため、`64 + 192 = 256` チャンネルになります。"
+        }
+      ],
+      "overall_explanation": "Dense Block でチャンネル数が `k0 + k * L` で増える仕組みは、直後の Transition Layer で圧縮されるチャンネル数を追ううえでも不可欠です。なお DenseNet-121 の「121」の内訳（Stem 1 + DenseBlock 58×2 + Transition 3 + FC 1 = 121）を知っておくと、層数構成 `[6, 12, 24, 16]` も忘れにくくなります。"
+    },
+    {
+      "id": "s04_03",
+      "title": "Transition Layer の実装（圧縮率 θ=0.5 による DenseNet-C と AveragePooling）",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "Dense Block と次の Dense Block の間に配置される Transition Layer の Keras 実装である。チャンネル圧縮率 θ（reduction）の適用方法と、ダウンサンプリングに使うプーリングの種類に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "Dense Block を抜けるとチャンネル数が大きく増えているため、Transition Layer で「① 1×1 畳み込みでチャンネル数を θ 倍（DenseNet-BC では θ=0.5 で半減）に圧縮」し、「② 2×2 AveragePooling（stride=2）で縦横サイズを半分に縮小」してから次の Dense Block へ渡します。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef transition_layer(x, reduction=0.5):\n    # 入力テンソル x の現在のチャンネル数を取得\n    in_channels = x.shape[-1]\n    # DenseNet-C（Compression）: チャンネル数を reduction (θ) 倍に圧縮\n    out_channels = int(in_channels * [ ア ])\n\n    x = layers.BatchNormalization()(x)\n    x = layers.ReLU()(x)\n    # 1x1 畳み込みでチャンネル数を out_channels に圧縮\n    x = layers.Conv2D(out_channels, ([ イ ], [ イ ]), strides=(1, 1), use_bias=False)(x)\n    # 2x2 平均プーリングで縦横の空間サイズを半分にダウンサンプリング\n    x = layers.[ ウ ](pool_size=(2, 2), strides=[ エ ])(x)\n    return x",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "入力チャンネル数に掛けて圧縮後のチャンネル数を決める圧縮率（θ）変数",
+          "options": [
+            "reduction",
+            "1 - reduction",
+            "2",
+            "4"
+          ],
+          "answer": "reduction",
+          "explanation": "原論文では圧縮係数を $\\theta$（$0 < \\theta \\le 1$）と定義し、出力チャンネル数を $\\lfloor \\theta m \\rfloor$ とします。DenseNet-BC では標準で `reduction=0.5`（半分に圧縮）を用います。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Transition Layer でチャンネル数を圧縮するために使う畳み込みカーネルサイズ",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "5"
+          ],
+          "answer": "1",
+          "explanation": "Transition Layer では `BN -> ReLU -> 1×1 Conv` でチャンネル数を圧縮し、直後のプーリングで縦横を縮小します。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "DenseNet の Transition Layer でダウンサンプリングに用いられるプーリング層",
+          "options": [
+            "MaxPooling2D",
+            "AveragePooling2D",
+            "GlobalAveragePooling2D",
+            "UpSampling2D"
+          ],
+          "answer": "AveragePooling2D",
+          "explanation": "S級でよく狙われるポイントです。VGG などのダウンサンプリングは `MaxPooling2D` ですが、DenseNet の Transition Layer は **`AveragePooling2D`**（2×2, stride=2）を採用しています（なお、入力直後の Stem のみ 3×3 MaxPooling2D です）。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "特徴マップの縦横サイズを半分にするための strides 指定",
+          "options": [
+            "(1, 1)",
+            "(2, 2)",
+            "(3, 3)",
+            "(4, 4)"
+          ],
+          "answer": "(2, 2)",
+          "explanation": "2×2 の `AveragePooling2D` を `strides=(2, 2)` で適用することで、56×56 → 28×28 → 14×14 → 7×7 と解像度を半減させます。"
+        }
+      ],
+      "overall_explanation": "DenseNet の Transition Layer は「`BN -> ReLU -> 1×1 Conv (θm)` → `2×2 AveragePooling2D (stride=2)`」です。特に `MaxPooling2D` ではなく `AveragePooling2D` である点と、DenseNet-BC の「B = Bottleneck (4k)」「C = Compression (θ=0.5)」の意味は必ずセットで覚えてください。"
+    },
+    {
+      "id": "s04_04",
+      "title": "PyTorch（torchvision方式）による _DenseLayer・_DenseBlock・_Transition の実装",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch の公式実装（torchvision.models.densenet）に準拠した `_DenseLayer`・`_DenseBlock`・`_Transition` のコードである。特徴マップのリスト結合、`dim` 指定、および `_DenseBlock` 内の各層への入力チャンネル数の変化に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "torchvision の DenseNet では、`_DenseBlock` 内で過去の全出力をリスト `features` に蓄え、`_DenseLayer` の先頭で `torch.cat(features, dim=1)` によって結合します。i 番目の層（0始まり）が受け取る入力チャンネル数は `num_input_features + i * growth_rate` になります。",
+      "code_snippet": "import torch\nimport torch.nn as nn\n\nclass _DenseLayer(nn.Module):\n    def __init__(self, num_input_features, growth_rate, bn_size=4):\n        super().__init__()\n        self.norm1 = nn.BatchNorm2d(num_input_features)\n        self.relu1 = nn.ReLU(inplace=True)\n        self.conv1 = nn.Conv2d(\n            num_input_features, bn_size * growth_rate, kernel_size=1, stride=1, bias=False\n        )\n        self.norm2 = nn.BatchNorm2d(bn_size * growth_rate)\n        self.relu2 = nn.ReLU(inplace=True)\n        self.conv2 = nn.Conv2d(\n            bn_size * growth_rate, growth_rate, kernel_size=3, stride=1, padding=1, bias=False\n        )\n\n    def forward(self, init_features):\n        # これまでの特徴マップ群をチャンネル方向に結合してから処理\n        concated = torch.cat(init_features, dim=[ ア ])\n        bottleneck = self.conv1(self.relu1(self.norm1(concated)))\n        new_features = self.conv2(self.relu2(self.norm2(bottleneck)))\n        return new_features\n\nclass _DenseBlock(nn.ModuleDict):\n    def __init__(self, num_layers, num_input_features, bn_size, growth_rate):\n        super().__init__()\n        for i in range(num_layers):\n            # i 番目 (0始まり) の層へ渡される入力チャンネル数を計算\n            layer = _DenseLayer([ イ ], growth_rate=growth_rate, bn_size=bn_size)\n            self.add_module(f'denselayer{i + 1}', layer)\n\n    def forward(self, init_features):\n        features = [init_features]\n        for name, layer in self.items():\n            new_features = layer(features)\n            features.append(new_features)\n        return torch.cat(features, dim=[ ア ])\n\nclass _Transition(nn.Sequential):\n    def __init__(self, num_input_features, num_output_features):\n        super().__init__()\n        self.norm = nn.BatchNorm2d(num_input_features)\n        self.relu = nn.ReLU(inplace=True)\n        self.conv = nn.Conv2d(num_input_features, num_output_features, kernel_size=1, stride=1, bias=False)\n        self.pool = nn.[ ウ ](kernel_size=2, stride=[ エ ])",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "PyTorch（channels_first）で特徴マップをチャンネル方向に結合する torch.cat の dim",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "-1"
+          ],
+          "answer": "1",
+          "explanation": "PyTorch の画像テンソルは `(N, C, H, W)` なので、チャンネル方向の結合には必ず `dim=1` を指定します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "_DenseBlock 内の i 番目（0始まり）の _DenseLayer が受け取る入力チャンネル数",
+          "options": [
+            "num_input_features",
+            "num_input_features + growth_rate",
+            "num_input_features + i * growth_rate",
+            "num_input_features * (i + 1)"
+          ],
+          "answer": "num_input_features + i * growth_rate",
+          "explanation": "0番目の層には初期入力 `num_input_features` がそのまま入り、1層ごとに `growth_rate` ずつ連結されて増えるため、i 番目の層への入力チャンネル数は `num_input_features + i * growth_rate` になります。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "_Transition の末尾で解像度を半減させる PyTorch のプーリング層",
+          "options": [
+            "MaxPool2d",
+            "AvgPool2d",
+            "AdaptiveAvgPool2d",
+            "AvgPool1d"
+          ],
+          "answer": "AvgPool2d",
+          "explanation": "PyTorch では平均プーリング層は `nn.AvgPool2d` と記述します（Keras の `AveragePooling2D` に対応）。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "kernel_size=2 の AvgPool2d で縦横サイズを半分にする stride 値",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "4"
+          ],
+          "answer": "2",
+          "explanation": "`kernel_size=2, stride=2` により重複なく 2×2 領域の平均を取り、縦横の解像度をちょうど半分にします。"
+        }
+      ],
+      "overall_explanation": "PyTorch 公式の DenseNet 実装では、`features = [init_features]` のリストに各層の出力 `new_features` を `append` し、毎回 `torch.cat(features, dim=1)` でまとめる書き方が使われます。`i` 番目の入力チャンネル数 `num_input_features + i * growth_rate` と `nn.AvgPool2d(kernel_size=2, stride=2)` が頻出ポイントです。"
+    }
+  ]
+}

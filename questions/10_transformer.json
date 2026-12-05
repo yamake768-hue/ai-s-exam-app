@@ -1,0 +1,305 @@
+{
+  "chapter": "第10章：Transformer",
+  "questions": [
+    {
+      "id": "s10_01",
+      "title": "Scaled Dot-Product Attention の計算式とスケーリング（√d_k）・マスキング",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "Transformer（Vaswani et al., 2017）の根幹である Scaled Dot-Product Attention $\\mathrm{Attention}(Q, K, V) = \\mathrm{softmax}\\left(\\frac{QK^\\top}{\\sqrt{d_k}} + M\\right)V$ を TensorFlow / Keras で実装したコードである。スケーリングの役割とマスク加算値の理由に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "内積 $QK^\\top$ は次元 $d_k$ が大きくなると分散も $d_k$ 倍に大きくなり、Softmax 関数の勾配が極端に小さい飽和領域へ落ちて学習が進まなくなります。これを防ぐため $\\sqrt{d_k}$ で割って分散を 1 に保ちます。また、マスク対象（パディングや未来トークン）には Softmax の前に極めて大きい負の値（`-1e9` 等）を足すことで、Softmax 後の注意重みを 0 にします。",
+      "code_snippet": "import tensorflow as tf\n\ndef scaled_dot_product_attention(q, k, v, mask=None):\n    \"\"\"\n    q: (..., seq_len_q, d_k)\n    k: (..., seq_len_k, d_k)\n    v: (..., seq_len_k, d_v)\n    mask: 遮断したい位置（パディング・未来トークン）が 1.0、有効位置が 0.0\n    \"\"\"\n    # ① Query と Key の転置の行列積 Q K^T -> (..., seq_len_q, seq_len_k)\n    matmul_qk = tf.matmul(q, k, [ ア ]=True)\n\n    # ② Key の次元数 d_k の平方根 √d_k で割ってスケーリング\n    dk = tf.cast(tf.shape(k)[-1], tf.float32)\n    scaled_attention_logits = matmul_qk / tf.math.[ イ ](dk)\n\n    # ③ マスク位置に極めて大きい負の値を加算（Softmax 後に重みが 0 になるようにする）\n    if mask is not None:\n        scaled_attention_logits += (mask * [ ウ ])\n\n    # ④ Key の系列軸 (seq_len_k) に沿って Softmax で正規化し注意重みを算出\n    attention_weights = tf.nn.softmax(scaled_attention_logits, axis=[ エ ])\n\n    # ⑤ 注意重みと Value の加重和 (..., seq_len_q, d_v) を計算\n    output = tf.matmul(attention_weights, v)\n    return output, attention_weights",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "tf.matmul(q, k, ...) で第2引数 k の最後の2次元を転置して Q K^T を計算する引数名",
+          "options": [
+            "transpose_b",
+            "transpose_a",
+            "adjoint_a",
+            "broadcast"
+          ],
+          "answer": "transpose_b",
+          "explanation": "`q` は `(..., seq_len_q, d_k)`、`k` は `(..., seq_len_k, d_k)` なので、第2引数 `k` を転置して `(..., d_k, seq_len_k)` にする `transpose_b=True` を指定します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "内積スコアを √d_k でスケーリングするために使う tf.math 関数",
+          "options": [
+            "sqrt",
+            "square",
+            "log",
+            "exp"
+          ],
+          "answer": "sqrt",
+          "explanation": "原論文の式 $\\frac{QK^\\top}{\\sqrt{d_k}}$ の通り、`tf.math.sqrt(dk)` で割ります（$d_k$ そのままではなく平方根 $\\sqrt{d_k}$ である点に注意）。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "マスク位置（mask == 1.0）に加算して Softmax 後の確率をほぼ 0 にするための定数",
+          "options": [
+            "-1e9",
+            "1e9",
+            "0.0",
+            "-1.0"
+          ],
+          "answer": "-1e9",
+          "explanation": "Softmax は $e^x$ を計算するため、$x=0$ では $e^0 = 1$ と無視されず、$x=-10^9$（`-1e9` または `-inf`）を加えることで $e^{-10^9} \\approx 0$ となり完全に遮断できます。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "各 Query が全 Key に対して合計 1 となる注意重みを得るための softmax の axis",
+          "options": [
+            "-1",
+            "0",
+            "1",
+            "-2"
+          ],
+          "answer": "-1",
+          "explanation": "ロジットの形状は `(..., seq_len_q, seq_len_k)` であり、各 Query 位置ごとに全 Key 位置（末尾次元 `axis=-1`）の確率和が 1 になるよう Softmax を適用します。"
+        }
+      ],
+      "overall_explanation": "Scaled Dot-Product Attention は Transformer で最頻出の実装問題です。「①なぜ $\\sqrt{d_k}$ で割るのか（内積の分散肥大化による Softmax 飽和・勾配消失の防止）」「②なぜマスクに `0` ではなく `-1e9`（または `-inf`）を足すのか（$e^0=1$ ではなく $e^{-\\infty}=0$ にするため）」の2点は必ず理由ごと押さえておきましょう。"
+    },
+    {
+      "id": "s10_02",
+      "title": "Positional Encoding（正弦波・余弦波による位置符号化）と埋め込みスケーリング",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "RNN や CNN を一切使わない Transformer で単語の語順情報を与える Positional Encoding と、入力埋め込みのスケーリング処理を実装したコードである。原論文の数式 $PE_{(pos, 2i)} = \\sin(pos / 10000^{2i/d_{\\mathrm{model}}})$、$PE_{(pos, 2i+1)} = \\cos(pos / 10000^{2i/d_{\\mathrm{model}}})$ および埋め込みとの合成方法に基づき、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "Self-Attention 自体は入力単語の並び順を入れ替えても同じ出力になる（順列同変性）ため、位置情報を明示的に注入する必要があります。原論文では異なる周波数の sin（偶数次元）・cos（奇数次元）を用い、さらに埋め込みベクトルに $\\sqrt{d_{\\mathrm{model}}}$ を掛けてから Positional Encoding を加算します。",
+      "code_snippet": "import numpy as np\nimport tensorflow as tf\nfrom tensorflow.keras import layers\n\ndef get_positional_encoding(max_len, d_model):\n    pos = np.arange(max_len)[:, np.newaxis]       # (max_len, 1)\n    i = np.arange(d_model)[np.newaxis, :]         # (1, d_model)\n    # 角度レート: 1 / (10000 ** (2 * (i // 2) / d_model))\n    angle_rates = 1 / np.power([ ア ], (2 * (i // 2)) / np.float32(d_model))\n    angle_rads = pos * angle_rates\n\n    # 偶数次元 (2i) に sin、奇数次元 (2i+1) に cos を適用\n    angle_rads[:, 0::2] = np.[ イ ](angle_rads[:, 0::2])\n    angle_rads[:, 1::2] = np.[ ウ ](angle_rads[:, 1::2])\n    return tf.cast(angle_rads[np.newaxis, ...], dtype=tf.float32)\n\ndef embed_with_position(token_ids, vocab_size, d_model=512, max_len=500):\n    x = layers.Embedding(vocab_size, d_model)(token_ids)\n    # 原論文 Section 3.4: 埋め込みベクトルを √d_model 倍してから位置符号を加える\n    x = x * tf.math.sqrt(tf.cast(d_model, tf.float32))\n    seq_len = tf.shape(x)[1]\n    pos_enc = get_positional_encoding(max_len, d_model)[:, :seq_len, :]\n    # 単語埋め込みと Positional Encoding を要素加算で合成する\n    return layers.[ エ ]()([x, pos_enc])",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Positional Encoding の分母で波長スケールを定める原論文の定数（底）",
+          "options": [
+            "10000",
+            "100",
+            "512",
+            "2"
+          ],
+          "answer": "10000",
+          "explanation": "原論文では波長が $2\\pi$ から $10000 \\cdot 2\\pi$ まで等比数列的に変化するよう、分母の底に **`10000`** を設定しています。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "偶数インデックス（0::2、すなわち 2i 次元）に適用する三角関数",
+          "options": [
+            "sin",
+            "cos",
+            "tan",
+            "exp"
+          ],
+          "answer": "sin",
+          "explanation": "偶数次元 $2i$ には **`sin`**、奇数次元 $2i+1$ には **`cos`** を交互に割り当てます。加法定理により、任意の位置ズレ $k$ に対する $PE_{pos+k}$ が $PE_{pos}$ の線形変換で表せる（相対位置を捉えやすい）という利点があります。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "奇数インデックス（1::2、すなわち 2i+1 次元）に適用する三角関数",
+          "options": [
+            "cos",
+            "sin",
+            "tanh",
+            "log"
+          ],
+          "answer": "cos",
+          "explanation": "偶数次元の `sin` とペアになる奇数次元 $2i+1$ には **`cos`** を適用します。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "スケーリング済み単語埋め込み x と位置符号 pos_enc を合成する Keras レイヤー",
+          "options": [
+            "Add",
+            "Concatenate",
+            "Multiply",
+            "Dot"
+          ],
+          "answer": "Add",
+          "explanation": "Positional Encoding の次元は `d_model` で単語埋め込みと同一であり、チャンネル連結（`Concatenate`）ではなく**要素ごとの加算（`Add`）**で合成します。"
+        }
+      ],
+      "overall_explanation": "Positional Encoding の試験頻出ポイントは、①RNNを使わないため語順情報を補う目的、②偶数=`sin`・奇数=`cos`・底=`10000`、③埋め込みを $\\sqrt{d_{\\mathrm{model}}}$ 倍して**加算（`Add`）**する点、の3つです（なお、sin/cos の固定値だけでなく学習可能な Positional Embedding も実験され、ほぼ同等性能だったことも論文に記載されています）。"
+    },
+    {
+      "id": "s10_03",
+      "title": "Transformer Encoder 層（MultiHeadAttention・LayerNormalization・Position-wise FFN）",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "Transformer の Encoder 1層分を Keras Functional API で実装したコードである。Multi-Head Attention の1ヘッドあたり次元 `key_dim`、画像CNNとの正規化層の違い、および Position-wise Feed-Forward Network（FFN）の入出力次元に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "Transformer Encoder 層は「① Multi-Head Self-Attention → Add & LayerNorm」「② Position-wise FFN（2層の Dense：`d_model -> d_ff -> d_model`）→ Add & LayerNorm」の2つのサブレイヤーで構成されます。原論文（Base）の設定は $N=6$ 層、$d_{\\mathrm{model}}=512$、$h=8$ ヘッド（$d_k=d_v=64$）、$d_{\\mathrm{ff}}=2048$ です。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef transformer_encoder_layer(x, d_model=512, num_heads=8, d_ff=2048, drop_rate=0.1):\n    # 1ヘッドあたりの次元数 d_k = d_model // num_heads (例: 512 // 8 = 64)\n    head_dim = [ ア ]\n\n    # ① Multi-Head Self-Attention (Query, Value, Key すべてに同じ入力 x を渡す)\n    attn_out = layers.MultiHeadAttention(\n        num_heads=num_heads, key_dim=head_dim, dropout=drop_rate\n    )(query=x, value=x, key=x)\n    attn_out = layers.Dropout(drop_rate)(attn_out)\n    # Add & Norm（残差結合の直後に LayerNormalization を適用）\n    out1 = layers.[ イ ](epsilon=1e-6)(layers.Add()([x, attn_out]))\n\n    # ② Position-wise Feed-Forward Network: Dense(d_ff, ReLU) -> Dense(d_model)\n    ffn_out = layers.Dense([ ウ ], activation='relu')(out1)\n    ffn_out = layers.Dense([ エ ])(ffn_out)\n    ffn_out = layers.Dropout(drop_rate)(ffn_out)\n    # Add & Norm\n    out2 = layers.[ イ ](epsilon=1e-6)(layers.Add()([out1, ffn_out]))\n    return out2",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "d_model を num_heads 個のヘッドに分割したときの1ヘッドあたり次元数 d_k",
+          "options": [
+            "d_model // num_heads",
+            "d_model * num_heads",
+            "d_ff // num_heads",
+            "d_model + num_heads"
+          ],
+          "answer": "d_model // num_heads",
+          "explanation": "Multi-Head Attention では全体の次元 `d_model`（512）を `num_heads`（8）で割った `d_k = d_model // num_heads`（64）を各ヘッドの次元とすることで、単一ヘッド（512次元）と同等の総計算量のまま多様な部分空間の関係を並列学習します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Transformer の各サブレイヤーの Add & Norm で用いられる正規化層",
+          "options": [
+            "LayerNormalization",
+            "BatchNormalization",
+            "MaxPooling1D",
+            "GlobalAveragePooling1D"
+          ],
+          "answer": "LayerNormalization",
+          "explanation": "NLP ではサンプルごとに文長（系列長）が異なりバッチ方向の統計量が不安定になりやすいため、各トークン内の特徴次元（`d_model`）ごとに平均0・分散1へ正規化する **`LayerNormalization`** を使います。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Position-wise FFN の1層目（ReLU付き全結合層）で一時的に拡張する中間次元数",
+          "options": [
+            "d_ff",
+            "num_heads",
+            "head_dim",
+            "1"
+          ],
+          "answer": "d_ff",
+          "explanation": "FFN の1層目は `d_model`（512）から4倍の **`d_ff`（2048）** へ拡張して ReLU を適用します（数式：$\\mathrm{FFN}(x) = \\max(0, xW_1 + b_1)W_2 + b_2$）。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "Position-wise FFN の2層目で残差接続（out1）と加算できるように戻す出力次元数",
+          "options": [
+            "d_model",
+            "d_ff",
+            "num_heads",
+            "head_dim"
+          ],
+          "answer": "d_model",
+          "explanation": "直後に `layers.Add()([out1, ffn_out])` で残差加算するため、FFN の2層目では必ず元の次元 **`d_model`**（512）へ戻します。"
+        }
+      ],
+      "overall_explanation": "Keras の Transformer Encoder では、`key_dim = d_model // num_heads`、`LayerNormalization`（CNNの `BatchNormalization` との対比）、FFN の `d_model -> d_ff (ReLU) -> d_model` という次元設計、そして残差結合 `Add` の4点が鉄板の頻出論点です。"
+    },
+    {
+      "id": "s10_04",
+      "title": "PyTorch による Multi-Head Attention のヘッド分割（view・transpose）と再結合",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch で Multi-Head Attention を低レベル層（`nn.Linear`）からスクラッチ実装したコードである。テンソルの軸入れ替えによるヘッド分割 `(B, L, d_model) -> (B, H, L, d_k)`、スケーリング次元、マスク適用メソッド、および全ヘッド再結合に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "Multi-Head Attention の実装では、Q・K・V それぞれに線形層を適用したあと、`(B, L, d_model)` を `(B, L, H, d_k)` に分割し、さらに軸 1 (`L`) と軸 2 (`H`) を入れ替えて `(B, H, L, d_k)` にすることで、全ヘッドの行列積を1回の `torch.matmul` で並列計算します。",
+      "code_snippet": "import math\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass MultiHeadAttention(nn.Module):\n    def __init__(self, d_model=512, num_heads=8):\n        super().__init__()\n        assert d_model % num_heads == 0\n        self.d_model = d_model\n        self.num_heads = num_heads\n        self.d_k = d_model // num_heads\n\n        self.w_q = nn.Linear(d_model, d_model)\n        self.w_k = nn.Linear(d_model, d_model)\n        self.w_v = nn.Linear(d_model, d_model)\n        self.w_o = nn.Linear(d_model, d_model)\n\n    def forward(self, query, key, value, mask=None):\n        batch_size = query.size(0)\n\n        # ① 線形変換 + ヘッド分割: (B, L, d_model) -> (B, L, H, d_k) -> (B, H, L, d_k)\n        q = self.w_q(query).view(batch_size, -1, self.num_heads, self.d_k).[ ア ](1, 2)\n        k = self.w_k(key).view(batch_size, -1, self.num_heads, self.d_k).[ ア ](1, 2)\n        v = self.w_v(value).view(batch_size, -1, self.num_heads, self.d_k).[ ア ](1, 2)\n\n        # ② Scaled Dot-Product Attention: (B, H, L_q, d_k) @ (B, H, d_k, L_k)\n        scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt([ イ ])\n        if mask is not None:\n            # mask == 0 の箇所を -inf で置換し、Softmax 後の重みを 0 にする\n            scores = scores.[ ウ ](mask == 0, float('-inf'))\n        attn_weights = F.softmax(scores, dim=-1)\n        context = torch.matmul(attn_weights, v)  # (B, H, L_q, d_k)\n\n        # ③ 全ヘッドを連結して (B, L_q, d_model) に戻し、出力線形変換 W_O を適用\n        context = context.transpose(1, 2).contiguous().view(batch_size, -1, [ エ ])\n        return self.w_o(context)",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "(B, L, H, d_k) の第1次元 (L) と第2次元 (H) を入れ替えて (B, H, L, d_k) にするメソッド",
+          "options": [
+            "transpose",
+            "squeeze",
+            "unsqueeze",
+            "flatten"
+          ],
+          "answer": "transpose",
+          "explanation": "`.transpose(1, 2)` により系列長軸とヘッド軸を入れ替え、`(B, H, L, d_k)` とすることで、末尾2次元 `(L, d_k)` に対するバッチ行列積を全ヘッド同時並列で実行できます。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Multi-Head Attention 内のスケーリング係数 math.sqrt(...) に渡す次元変数",
+          "options": [
+            "self.d_k",
+            "self.d_model",
+            "self.num_heads",
+            "batch_size"
+          ],
+          "answer": "self.d_k",
+          "explanation": "引っかけ定番ポイントです。各ヘッドでの内積は長さ `self.d_k`（`d_model // num_heads`、例：64）のベクトル同士で行われるため、`self.d_model` ではなく **`self.d_k`** の平方根で割ります。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "条件 (mask == 0) を満たす要素を指定値 (-inf) で上書きする PyTorch テンソルメソッド",
+          "options": [
+            "masked_fill",
+            "clamp",
+            "argmax",
+            "dropout"
+          ],
+          "answer": "masked_fill",
+          "explanation": "PyTorch の Attention 実装でマスクを適用する標準メソッドが `scores.masked_fill(mask == 0, float('-inf'))` です。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "全ヘッド (H × d_k) を再結合したあとの最終特徴次元（self.w_o の入力次元）",
+          "options": [
+            "self.d_model",
+            "self.d_k",
+            "self.num_heads",
+            "1"
+          ],
+          "answer": "self.d_model",
+          "explanation": "`num_heads * d_k == d_model` なので、`.transpose(1, 2).contiguous().view(batch_size, -1, self.d_model)` で全ヘッドを連結し、線形層 `self.w_o`（`d_model -> d_model`）に通します。"
+        }
+      ],
+      "overall_explanation": "PyTorch で Multi-Head Attention を実装する際の「`view(B, -1, H, d_k).transpose(1, 2)` → `matmul / sqrt(d_k)` → `masked_fill` → `transpose(1, 2).contiguous().view(B, -1, d_model)`」の流れは、Transformer コード読解の王道パターンです。`transpose` 後にメモリ配置を連続化する `.contiguous()` も実コードでよく登場します。"
+    },
+    {
+      "id": "s10_05",
+      "title": "PyTorch による Transformer Decoder 層（Causal Mask 生成・Cross-Attention の Q/K/V 接続）",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "Transformer Decoder 1層分と、未来のトークンを遮断する Causal Mask（Look-Ahead Mask）の生成関数を PyTorch で実装したコードである。Decoder 特有の3つのサブレイヤー構成と、2つ目の Cross-Attention における Query・Key・Value の対応関係に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "Transformer Decoder 層は Encoder 層（2サブレイヤー）より1つ多い **3つのサブレイヤー** で構成されます：① Masked Multi-Head Self-Attention（未来トークンを隠す上三角マスクを適用）、② **Encoder-Decoder Cross-Attention（Query は Decoder 側、Key と Value は Encoder 出力 `memory`）**、③ Position-wise FFN。",
+      "code_snippet": "import torch\nimport torch.nn as nn\n\ndef generate_causal_mask(seq_len):\n    # 未来のトークン（対角より右上の上三角部分）を True（マスク対象）にする\n    # 対角成分自身（現在時刻）は参照してよいため diagonal=1 を指定\n    mask = torch.[ ア ](torch.ones(seq_len, seq_len, dtype=torch.bool), diagonal=1)\n    return mask\n\nclass TransformerDecoderLayer(nn.Module):\n    def __init__(self, d_model=512, num_heads=8, d_ff=2048, dropout=0.1):\n        super().__init__()\n        self.self_attn = nn.MultiheadAttention(d_model, num_heads, dropout=dropout, batch_first=True)\n        self.cross_attn = nn.MultiheadAttention(d_model, num_heads, dropout=dropout, batch_first=True)\n        self.ffn = nn.Sequential(\n            nn.Linear(d_model, d_ff),\n            nn.ReLU(),\n            nn.Dropout(dropout),\n            nn.Linear(d_ff, d_model),\n        )\n        self.norm1 = nn.LayerNorm(d_model)\n        self.norm2 = nn.LayerNorm(d_model)\n        self.norm3 = nn.LayerNorm(d_model)\n        self.dropout = nn.Dropout(dropout)\n\n    def forward(self, tgt, memory, tgt_mask=None):\n        # ① Masked Multi-Head Self-Attention（未来トークンを遮断しつつ自己注意）\n        attn1, _ = self.self_attn(tgt, tgt, tgt, attn_mask=[ イ ])\n        x = self.norm1(tgt + self.dropout(attn1))\n\n        # ② Encoder-Decoder Cross-Attention:\n        #    Query に Decoder 側 (x)、Key と Value に Encoder 出力 (memory) を渡す\n        attn2, _ = self.cross_attn(query=[ ウ ], key=[ エ ], value=[ エ ])\n        x = self.norm2(x + self.dropout(attn2))\n\n        # ③ Position-wise Feed-Forward Network\n        ffn_out = self.ffn(x)\n        x = self.norm3(x + self.dropout(ffn_out))\n        return x",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "行列の右上（上三角部分）だけを残す PyTorch 関数（Causal Mask 生成用）",
+          "options": [
+            "triu",
+            "tril",
+            "eye",
+            "zeros"
+          ],
+          "answer": "triu",
+          "explanation": "PyTorch の `nn.MultiheadAttention` では boolean マスクの `True` が「参照禁止」を意味します。行 i（Query 時刻）に対して列 j > i（未来の Key 時刻）を `True` にするには、上三角行列を作る **`torch.triu(..., diagonal=1)`**（upper triangular）を使います（逆に `torch.tril` は下三角＝参照許可側です）。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Decoder の1層目（Masked Self-Attention）に渡す未来遮断用マスク引数",
+          "options": [
+            "tgt_mask",
+            "memory",
+            "None",
+            "tgt"
+          ],
+          "answer": "tgt_mask",
+          "explanation": "学習時に全ターゲット単語を一括並列入力しても「未来の正解単語をカンニングしない」ように、`attn_mask=tgt_mask` を渡して未来位置を遮断します。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Cross-Attention（Encoder-Decoder Attention）の Query に渡すテンソル",
+          "options": [
+            "x",
+            "memory",
+            "tgt_mask",
+            "attn1"
+          ],
+          "answer": "x",
+          "explanation": "超頻出ポイントです。Cross-Attention では「Decoder が今生成しようとしている単語（`x`）を問い合わせ（**Query**）として、Encoder の入力文（`memory`）のどこに注目すべきかを探す」ため、`query=x` を渡します。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "Cross-Attention の Key および Value の両方に渡すテンソル",
+          "options": [
+            "memory",
+            "x",
+            "tgt",
+            "attn1"
+          ],
+          "answer": "memory",
+          "explanation": "Encoder が出力したソース文脈表現 `memory` を **`key=memory, value=memory`** として渡すことで、Decoder の各時刻が入力文全体から必要な情報を動的に取り出せます。"
+        }
+      ],
+      "overall_explanation": "Transformer Decoder の最重要論点は、①Causal Mask（上三角 `triu`）による未来トークンの遮断、②Cross-Attention における **`Query=Decoder側`, `Key/Value=Encoder出力`** の対応関係（逆にすると引っかけにハマります）、の2点です。なお原論文の学習設定として、Optimizer は **Adam（$\\beta_1=0.9, \\beta_2=0.98$）＋ Noam スケジューラ（Warmup 4000ステップ）**、正則化に **Label Smoothing（$\\epsilon_{ls}=0.1$）** が使われている点もあわせて押さえておきましょう。"
+    }
+  ]
+}

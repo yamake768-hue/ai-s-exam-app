@@ -1,0 +1,233 @@
+{
+  "chapter": "第2章：GoogLeNet（Inception-v1）",
+  "questions": [
+    {
+      "id": "s02_01",
+      "title": "Inception モジュール（1×1ボトルネックによる次元削減あり）の実装",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "GoogLeNet（Inception-v1）の中核となる Inception モジュール（次元削減あり）を Keras Functional API で実装したコードである。4つの並列ブランチの処理順序とパラメータ指定に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "Inception モジュールは、1×1・3×3・5×5 の畳み込みと 3×3 MaxPooling の4ブランチを並列実行し、最後にチャンネル方向へ結合します。計算量爆発を防ぐため、3×3 と 5×5 の「直前」に 1×1 畳み込み（次元削減）、MaxPooling の「直後」に 1×1 畳み込み（射影）を配置します。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef inception_module(x, f_1x1, f_3x3_reduce, f_3x3, f_5x5_reduce, f_5x5, f_pool_proj):\n    # Branch 1: 1x1 畳み込み\n    b1 = layers.Conv2D(f_1x1, (1, 1), padding='same', activation='relu')(x)\n\n    # Branch 2: 1x1 畳み込み（次元削減） -> 3x3 畳み込み\n    b2 = layers.Conv2D(f_3x3_reduce, ([ ア ], [ ア ]), padding='same', activation='relu')(x)\n    b2 = layers.Conv2D(f_3x3, (3, 3), padding='same', activation='relu')(b2)\n\n    # Branch 3: 1x1 畳み込み（次元削減） -> 5x5 畳み込み\n    b3 = layers.Conv2D(f_5x5_reduce, (1, 1), padding='same', activation='relu')(x)\n    b3 = layers.Conv2D(f_5x5, (5, 5), padding='same', activation='relu')(b3)\n\n    # Branch 4: 3x3 MaxPooling（サイズ維持） -> 1x1 畳み込み（チャンネル圧縮）\n    b4 = layers.MaxPooling2D((3, 3), strides=[ イ ], padding='same')(x)\n    b4 = layers.Conv2D(f_pool_proj, ([ ウ ], [ ウ ]), padding='same', activation='relu')(b4)\n\n    # 4つのブランチをチャンネル方向に連結\n    output = layers.[ エ ](axis=-1)([b1, b2, b3, b4])\n    return output",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Branch 2 で 3×3 畳み込みの直前に行う次元削減用のカーネルサイズ",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "5"
+          ],
+          "answer": "1",
+          "explanation": "3×3 や 5×5 の畳み込みは入力チャンネル数が多いと計算量が膨大になるため、直前に `1×1` 畳み込み（Pointwise / ボトルネック）を挟んでチャンネル数を減らします。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "Branch 4 の MaxPooling2D で他ブランチと縦横サイズを一致させるための strides",
+          "options": [
+            "(1, 1)",
+            "(2, 2)",
+            "(3, 3)",
+            "(0, 0)"
+          ],
+          "answer": "(1, 1)",
+          "explanation": "超頻出の引っかけポイントです。通常のダウンサンプリング用プーリングは `strides=(2, 2)` ですが、Inception 内の Branch 4 は他の畳み込みブランチと縦横サイズを揃えて結合する必要があるため、必ず `strides=(1, 1)` かつ `padding='same'` とします。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Branch 4 で MaxPooling の直後にチャンネル数を調整する畳み込みのカーネルサイズ",
+          "options": [
+            "1",
+            "3",
+            "5",
+            "7"
+          ],
+          "answer": "1",
+          "explanation": "Branch 4 では、まず 3×3 MaxPooling を行ってから、その後に `1×1` 畳み込みでチャンネル数を `f_pool_proj` に圧縮します（Branch 2・3 とは 1×1 の前後位置が逆です）。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "4ブランチの特徴マップをチャンネル方向に結合する Keras レイヤー",
+          "options": [
+            "Add",
+            "Concatenate",
+            "Multiply",
+            "Average"
+          ],
+          "answer": "Concatenate",
+          "explanation": "Inception モジュールでは4つの異なる受容野から得た特徴マップを足し算（Add）せず、`Concatenate(axis=-1)` でチャンネル方向に連結します。出力チャンネル数は `f_1x1 + f_3x3 + f_5x5 + f_pool_proj` になります。"
+        }
+      ],
+      "overall_explanation": "GoogLeNet の最頻出論点です。「① 3×3・5×5 の前の 1×1（次元削減）」「② MaxPool の `strides=(1, 1), padding='same'` と直後の 1×1」「③ `Concatenate(axis=-1)` による結合」の3点は必ず押さえておきましょう。"
+    },
+    {
+      "id": "s02_02",
+      "title": "補助分類器（Auxiliary Classifier）の実装構造と損失の重み付け",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "GoogLeNet では22層という深さによる勾配消失を防ぐため、ネットワーク中間部（Inception 4a と 4d の出力）に2つの補助分類器（Auxiliary Classifier）を接続して学習する。原論文の仕様に沿った Keras 実装の空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "補助分類器は「5×5 AveragePooling (stride=3) → 1×1 Conv (128ch) → Flatten → FC (1024) → Dropout (0.7) → Softmax」で構成されます。学習時の総損失には 0.3 の重みを掛けて加算し、推論（テスト）時には切り離します。",
+      "code_snippet": "from tensorflow.keras import layers, Model\n\ndef auxiliary_classifier(x, num_classes=1000, name_prefix='aux'):\n    # 5x5 平均プーリング (stride=3): 14x14 -> 4x4 に縮小\n    x = layers.[ ア ](pool_size=(5, 5), strides=(3, 3), padding='valid')(x)\n    # 1x1 畳み込み (128チャンネル) で次元削減\n    x = layers.Conv2D(128, (1, 1), padding='same', activation='relu')(x)\n    x = layers.Flatten()(x)\n    # 全結合層 (1024ユニット) + 強めの Dropout\n    x = layers.Dense([ イ ], activation='relu')(x)\n    x = layers.Dropout([ ウ ])(x)\n    out = layers.Dense(num_classes, activation='softmax', name=f'{name_prefix}_out')(x)\n    return out\n\n# 学習時のコンパイル設定（メイン出力1つ + 補助分類器2つ）\ndef compile_googlenet(inputs, main_out, aux1_out, aux2_out):\n    model = Model(inputs=inputs, outputs=[main_out, aux1_out, aux2_out])\n    model.compile(\n        optimizer='sgd',\n        loss='categorical_crossentropy',\n        loss_weights=[1.0, [ エ ], [ エ ]]\n    )\n    return model",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "補助分類器の入口で 5×5, stride=3 の縮小を行うプーリング層",
+          "options": [
+            "MaxPooling2D",
+            "AveragePooling2D",
+            "GlobalAveragePooling2D",
+            "UpSampling2D"
+          ],
+          "answer": "AveragePooling2D",
+          "explanation": "原論文では補助分類器の先頭に `5×5` フィルタ・`stride=3` の `AveragePooling2D` を配置します（14×14 の特徴マップが (14-5)//3 + 1 = 4 より 4×4 に縮小されます）。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "補助分類器内の全結合層（Dense）のユニット数",
+          "options": [
+            "256",
+            "512",
+            "1024",
+            "4096"
+          ],
+          "answer": "1024",
+          "explanation": "補助分類器の全結合層は `1024` ユニット（ReLU）です。VGG の 4096 と混同しないようにしましょう。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "補助分類器の全結合層直後に設定されている Dropout 率",
+          "options": [
+            "0.2",
+            "0.4",
+            "0.5",
+            "0.7"
+          ],
+          "answer": "0.7",
+          "explanation": "GoogLeNet 原論文では、補助分類器内の Dropout 率は `0.7`（70%ドロップ）という非常に高い値が指定されています（メイン出力直前は `0.4`）。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "学習時の総損失に加算される補助分類器の損失重み（loss_weights）",
+          "options": [
+            "0.1",
+            "0.3",
+            "0.5",
+            "1.0"
+          ],
+          "answer": "0.3",
+          "explanation": "原論文では、総損失を `メイン損失 + 0.3 × 補助1損失 + 0.3 × 補助2損失` として学習し、**推論（評価）時には補助分類器を破棄する**と明記されています。"
+        }
+      ],
+      "overall_explanation": "補助分類器（Auxiliary Classifier）は GoogLeNet 特有の仕組みであり、S級で非常に狙われやすい論点です。「中間層に勾配を直接届けて勾配消失を防ぐ＋正則化効果」「損失重み 0.3」「Dropout 0.7」「推論時は使わない」をセットで記憶してください。"
+    },
+    {
+      "id": "s02_03",
+      "title": "GoogLeNet の Stem（入力部）と Global Average Pooling による分類ヘッド",
+      "framework": "Keras",
+      "importance": 2,
+      "question": "GoogLeNet の入力直後の Stem 部および最終出力の分類ヘッド部を実装した Keras コードである。VGG と比較してパラメータ数を約 1/20 以下に削減できた設計上の工夫を踏まえ、空欄 [ ア ] 〜 [ ウ ] を埋めよ。",
+      "context_note": "GoogLeNet の Stem は 7×7 Conv (stride=2) から始まり、最初の数層で素早く解像度を落としてから Inception モジュール群に入ります。最終段では VGG のような巨大な Flatten + FC(4096)×2 を廃止し、Global Average Pooling + Dropout(0.4) + Dense(1000) のみで分類します。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef googlenet_stem(inputs):\n    # 入力: (224, 224, 3) -> 7x7畳み込み(stride=2) で (112, 112, 64) へ\n    x = layers.Conv2D(64, (7, 7), strides=[ ア ], padding='same', activation='relu')(inputs)\n    x = layers.MaxPooling2D((3, 3), strides=(2, 2), padding='same')(x)  # -> (56, 56, 64)\n    # 1x1 -> 3x3 の畳み込みを経て Inception 3a へ渡す\n    x = layers.Conv2D(64, (1, 1), padding='same', activation='relu')(x)\n    x = layers.Conv2D(192, (3, 3), padding='same', activation='relu')(x)\n    x = layers.MaxPooling2D((3, 3), strides=(2, 2), padding='same')(x)  # -> (28, 28, 192)\n    return x\n\ndef googlenet_head(x, num_classes=1000):\n    # 最終 Inception 5b の出力: (7, 7, 1024)\n    # VGGの Flatten+FC を置き換え、各チャンネル 7x7 全体の平均をとって (1024,) にする\n    x = layers.[ イ ]()(x)\n    # メイン分類器直前の Dropout（補助分類器の 0.7 とは異なる）\n    x = layers.Dropout([ ウ ])(x)\n    outputs = layers.Dense(num_classes, activation='softmax', name='main_out')(x)\n    return outputs",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "Stem 先頭の 7×7 畳み込みで 224×224 を 112×112 に縮小する strides",
+          "options": [
+            "(1, 1)",
+            "(2, 2)",
+            "(3, 3)",
+            "(4, 4)"
+          ],
+          "answer": "(2, 2)",
+          "explanation": "入力 (224, 224) を (112, 112) に半分にするため `strides=(2, 2)` を指定します。この「7×7 Conv(stride=2) → 3×3 MaxPool(stride=2)」の Stem 構造は、次の ResNet にもそのまま引き継がれました。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "(7, 7, 1024) の各チャンネルを平均化して (1024,) に圧縮する層",
+          "options": [
+            "Flatten",
+            "GlobalAveragePooling2D",
+            "MaxPooling2D",
+            "BatchNormalization"
+          ],
+          "answer": "GlobalAveragePooling2D",
+          "explanation": "VGG16 では `Flatten` の後ろに 4096×2 の全結合層を置いたため約1.2億パラメータを消費していましたが、GoogLeNet は `GlobalAveragePooling2D`（原論文では 7×7 AveragePooling）を採用してパラメータを大幅削減し、過学習抑制と Top-1 精度約0.6%向上を達成しました。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "GoogLeNet メイン分類器の出力層直前に設定されている Dropout 率",
+          "options": [
+            "0.2",
+            "0.4",
+            "0.5",
+            "0.7"
+          ],
+          "answer": "0.4",
+          "explanation": "原論文では、Global Average Pooling 後のメイン分類器に `Dropout(0.4)` を適用しています（補助分類器は `0.7`、VGG は `0.5`）。"
+        }
+      ],
+      "overall_explanation": "GoogLeNet は「VGG16 より深い22層でありながら、パラメータ数は約1/20（約680万個）」という点が歴史的ブレークスルーです。その二大要因が「1×1畳み込みによる次元削減」と「Global Average Pooling による全結合層の排除」です。"
+    },
+    {
+      "id": "s02_04",
+      "title": "PyTorch（torchvision方式）による Inception ブロックの実装と出力チャンネル計算",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch で Inception モジュールを実装したコードである。入力テンソル `(N, 192, 28, 28)` に対し、Inception(3a) の設定 `ch1x1=64, ch3x3red=96, ch3x3=128, ch5x5red=16, ch5x5=32, pool_proj=32` でインスタンス化する場合を想定し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "PyTorch の画像テンソルは `(N, C, H, W)` です。各ブランチの出力の縦横 `(H, W)` を完全一致させるには、3×3 畳み込みに `padding=1`、5×5 畳み込みに `padding=2`、3×3 MaxPool に `stride=1, padding=1` を指定します。",
+      "code_snippet": "import torch\nimport torch.nn as nn\n\nclass BasicConv2d(nn.Module):\n    def __init__(self, in_ch, out_ch, **kwargs):\n        super().__init__()\n        self.conv = nn.Conv2d(in_ch, out_ch, bias=False, **kwargs)\n        self.bn = nn.BatchNorm2d(out_ch)\n        self.relu = nn.ReLU(inplace=True)\n\n    def forward(self, x):\n        return self.relu(self.bn(self.conv(x)))\n\nclass Inception(nn.Module):\n    def __init__(self, in_channels, ch1x1, ch3x3red, ch3x3, ch5x5red, ch5x5, pool_proj):\n        super().__init__()\n        self.branch1 = BasicConv2d(in_channels, ch1x1, kernel_size=1)\n        self.branch2 = nn.Sequential(\n            BasicConv2d(in_channels, ch3x3red, kernel_size=1),\n            BasicConv2d(ch3x3red, ch3x3, kernel_size=3, padding=1)\n        )\n        self.branch3 = nn.Sequential(\n            BasicConv2d(in_channels, ch5x5red, kernel_size=1),\n            BasicConv2d(ch5x5red, ch5x5, kernel_size=5, padding=[ ア ])\n        )\n        self.branch4 = nn.Sequential(\n            nn.MaxPool2d(kernel_size=3, stride=[ イ ], padding=1),\n            BasicConv2d(in_channels, pool_proj, kernel_size=1)\n        )\n\n    def forward(self, x):\n        b1 = self.branch1(x)\n        b2 = self.branch2(x)\n        b3 = self.branch3(x)\n        b4 = self.branch4(x)\n        return torch.cat([b1, b2, b3, b4], dim=[ ウ ])\n\n# 動作確認: Inception(192, 64, 96, 128, 16, 32, 32) に (N, 192, 28, 28) を入力したときの\n# 出力テンソルのチャンネル数は [ エ ] になる",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "kernel_size=5, stride=1 で縦横サイズを変えないための padding 値",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "answer": "2",
+          "explanation": "5×5 カーネルの中心から上下左右に 2 マスずつはみ出すため、サイズ維持には `padding=2` を指定します（`(28 + 2*2 - 5) // 1 + 1 = 28`）。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "branch4 の 3×3 MaxPool2d で縦横サイズ (28×28) を維持するための stride 値",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "answer": "1",
+          "explanation": "PyTorch の `nn.MaxPool2d` は `stride` を省略すると `kernel_size` と同じ値（ここでは `3`）になってしまうため、サイズ維持には明示的に `stride=1` を指定する必要があります。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "4ブランチをチャンネル方向に結合する torch.cat の dim 指定",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "answer": "1",
+          "explanation": "PyTorch の `(N, C, H, W)` 形式ではチャンネル軸は `dim=1` です（Keras の `axis=-1` との対比を徹底しましょう）。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "Inception(192, 64, 96, 128, 16, 32, 32) の出力チャンネル数",
+          "options": [
+            "192",
+            "256",
+            "368",
+            "512"
+          ],
+          "answer": "256",
+          "explanation": "各ブランチの最終出力チャンネル数の和なので、`ch1x1(64) + ch3x3(128) + ch5x5(32) + pool_proj(32) = 256` になります。次元削減用の `ch3x3red(96)` と `ch5x5red(16)` は中間層のため合計に含めません。"
+        }
+      ],
+      "overall_explanation": "PyTorch で `nn.MaxPool2d(kernel_size=3, padding=1)` と `stride=1` を書き忘れると、`stride=3` 扱いになりサイズが激減して `torch.cat` で形状不一致エラーが起きます。また、出力チャンネル数が4ブランチの最終値のみの和になる点も、次の Inception(3b) の `in_channels=256` につながる重要な読解ポイントです。（※補足：原論文では BatchNorm 登場前のため BN なしですが、torchvision 等の現行 PyTorch 実装では `BasicConv2d` に BN が組み込まれています）"
+    }
+  ]
+}

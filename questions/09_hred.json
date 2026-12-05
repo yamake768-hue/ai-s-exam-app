@@ -1,0 +1,185 @@
+{
+  "chapter": "第9章：HRED（Hierarchical Recurrent Encoder-Decoder）",
+  "questions": [
+    {
+      "id": "s09_01",
+      "title": "HRED の3層階層構造と TimeDistributed による発話エンコーダ・コンテキストRNNの接続",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "マルチターン対話モデルである HRED（Serban et al., 2016）の「発話レベルエンコーダ（Utterance Encoder）」と「セッションレベル文脈RNN（Context RNN）」を Keras Functional API で実装したコードである。複数ターンの3次元入力 `(batch, num_turns, max_words)` を階層的に処理する仕組みを踏まえ、空欄 [ ア ] 〜 [ エ ] に入る最も適切な記述を選べ。",
+      "context_note": "通常の seq2seq は「1発話→1応答」を前提とするため、複数ターンにわたる対話履歴の文脈をうまく保持できません。HRED は ①発話内の単語列を固定長ベクトルへ圧縮する「Utterance Encoder」、②過去の発話ベクトル列をターン順に読み込む「Context RNN」、③文脈ベクトルから次発話を生成する「Decoder RNN」の3階層で構成され、原論文では各RNNセルに GRU が採用されています。",
+      "code_snippet": "from tensorflow.keras import layers, Model\n\ndef build_hred_encoder_and_context(vocab_size=10000, embed_dim=256,\n                                   enc_dim=512, ctx_dim=512):\n    # ① 発話レベルエンコーダ: 1発話分の単語列 (batch, max_words) -> 発話ベクトル (batch, enc_dim)\n    utt_input = layers.Input(shape=(None,))\n    utt_emb = layers.Embedding(vocab_size, embed_dim, mask_zero=True)(utt_input)\n    # 原論文で採用されたゲート付きRNNセル（隠れ状態1本のみを保持）で最終発話ベクトルを出力\n    utt_vec = layers.[ ア ](enc_dim, return_sequences=False)(utt_emb)\n    utterance_encoder = Model(utt_input, utt_vec, name='utterance_encoder')\n\n    # ② 複数ターン履歴入力: (batch, num_turns, max_words)\n    dialogue_inputs = layers.Input(shape=(None, None))\n    # ターン軸に沿って各発話へ共通の utterance_encoder を適用 -> (batch, num_turns, enc_dim)\n    utt_vectors = layers.[ イ ](utterance_encoder)(dialogue_inputs)\n\n    # ③ セッションレベル文脈RNN (Context RNN): 発話ベクトル列から対話文脈を更新\n    # 全ターン分の文脈系列 (batch, num_turns, ctx_dim) と最終ターン文脈状態の両方を取得\n    context_seq, last_context_state = layers.[ ア ](\n        ctx_dim, [ ウ ]=True, [ エ ]=True\n    )(utt_vectors)\n    return Model(dialogue_inputs, [context_seq, last_context_state], name='hred_context_model')",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "HRED 原論文で発話エンコーダ・コンテキストRNN・デコーダに標準採用されているRNN層",
+          "options": [
+            "GRU",
+            "Conv2D",
+            "Dense",
+            "GlobalAveragePooling1D"
+          ],
+          "answer": "GRU",
+          "explanation": "HRED 原論文（Serban et al., 2016）では、LSTM よりパラメータが少なく学習が安定しやすい **`GRU`**（Gated Recurrent Unit）を全3階層のRNNセルに採用しています。また GRU の `return_state=True` は LSTM（出力, h, c の3要素）と異なり `(出力, state_h)` の2要素を返します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "(batch, num_turns, max_words) の各ターンに対して発話エンコーダを共有適用する Keras ラッパー層",
+          "options": [
+            "TimeDistributed",
+            "RepeatVector",
+            "Concatenate",
+            "Bidirectional"
+          ],
+          "answer": "TimeDistributed",
+          "explanation": "Keras で階層モデルを実装する際の定番レイヤーが **`layers.TimeDistributed`** です。時間（ターン）軸の各スライスに対して同一の重みを持つ `utterance_encoder` を並列適用し、`(batch, num_turns, enc_dim)` の発話ベクトル列へ変換します。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "Context RNN から最終ターンだけでなく各ターン時点の文脈系列 context_seq を返させる引数",
+          "options": [
+            "return_sequences",
+            "return_state",
+            "mask_zero",
+            "go_backwards"
+          ],
+          "answer": "return_sequences",
+          "explanation": "`return_sequences=True` とすることで、ターン 1〜M の各時点での文脈ベクトル列 `(batch, num_turns, ctx_dim)` を受け取れるようになります。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "Context RNN の最終時刻の隠れ状態 last_context_state も合わせて返させる引数",
+          "options": [
+            "return_state",
+            "return_sequences",
+            "stateful",
+            "unroll"
+          ],
+          "answer": "return_state",
+          "explanation": "`return_state=True` を指定することで、最終ターンまでの対話履歴を要約した隠れ状態 `last_context_state` `(batch, ctx_dim)` を取得し、次発話デコーダへ渡せます。"
+        }
+      ],
+      "overall_explanation": "HRED の Keras 実装で最も狙われやすいのが、①`layers.TimeDistributed(utterance_encoder)` による「発話レベル→ターンレベル」の階層接続、②GRU の `return_state=True` が LSTM と違い2値 `(output, state_h)` を返す点、の2つです。"
+    },
+    {
+      "id": "s09_02",
+      "title": "HRED のコンテキスト射影（tanh）によるデコーダ初期化とマルチターン学習の教師ずらし",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "HRED において、Context RNN が出力した対話文脈ベクトル $c_m$ から次発話 $U_{m+1}$ を生成するデコーダ部、およびマルチターン対話データから履歴と応答ターゲットを切り出す処理の Keras 実装である。原論文の数式 $h_{m+1, 0}^{\\text{dec}} = \\tanh(W_0 c_m + b_0)$ とターン対応関係を踏まえ、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "HRED 原論文では、Context RNN の状態 $c_m$ を線形変換＋ `tanh` でデコーダGRUの初期隠れ状態 $h_{m+1,0}^{\\text{dec}}$ に射影して引き渡します（さらにデコーダ各時刻の入力へ $c_m$ を渡すバイアス項を持つ構成も用いられます）。対話が $M$ ターンある場合、直前までの履歴（先頭〜$M-1$ ターン目）から最後の応答（$M$ ターン目）を予測します。",
+      "code_snippet": "from tensorflow.keras import layers, Model\n\ndef build_hred_decoder(vocab_size=10000, embed_dim=256, ctx_dim=512, dec_dim=512):\n    # 直前ターンまでの対話文脈ベクトル c_m: (batch, ctx_dim)\n    context_state = layers.Input(shape=(ctx_dim,), name='context_state')\n    # 次発話の Teacher Forcing 入力 (<BOS>, w1, w2, ...): (batch, T_out)\n    next_utt_inputs = layers.Input(shape=(None,), name='next_utt_inputs')\n\n    # 原論文の仕様: 文脈ベクトル c_m を線形変換 + tanh でデコーダ初期状態へ写像\n    dec_init_state = layers.Dense(dec_dim, activation=[ ア ])(context_state)\n\n    # 次発話の単語埋め込み -> デコーダ GRU（初期状態に dec_init_state をセット）\n    dec_emb = layers.Embedding(vocab_size, embed_dim, mask_zero=True)(next_utt_inputs)\n    dec_outputs = layers.GRU(dec_dim, return_sequences=True)(\n        dec_emb, [ イ ]=dec_init_state\n    )\n\n    # 各時刻ごとに次単語の確率分布を出力\n    logits = layers.Dense(vocab_size, activation=[ ウ ])(dec_outputs)\n    return Model([context_state, next_utt_inputs], logits, name='hred_decoder')\n\ndef split_history_and_target(dialogue_turns):\n    # dialogue_turns: 1対話分の全ターン列 [turn_0, turn_1, ..., turn_{M-1}]\n    # 最終ターンを応答ターゲットとし、それ以前の全ターンを履歴として切り出す\n    history_turns = dialogue_turns[:[ エ ]]\n    target_turn = dialogue_turns[-1]\n    return history_turns, target_turn",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "原論文で文脈状態 c_m をデコーダGRUの初期隠れ状態へ写像する際の活性化関数",
+          "options": [
+            "'tanh'",
+            "'softmax'",
+            "'relu'",
+            "'sigmoid'"
+          ],
+          "answer": "'tanh'",
+          "explanation": "GRU の隠れ状態の値域（$-1$〜$1$）に合わせて、原論文では $h_{m+1,0}^{\\text{dec}} = \\tanh(W_0 c_m + b_0)$ と定義しているため、`'tanh'` を指定します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "デコーダ GRU に初期隠れ状態 dec_init_state を渡すキーワード引数名",
+          "options": [
+            "initial_state",
+            "return_state",
+            "mask",
+            "training"
+          ],
+          "answer": "initial_state",
+          "explanation": "Keras の `GRU` は単一の隠れ状態テンソルを `initial_state=dec_init_state` で受け取ります（LSTM の `[h, c]` リスト渡しとの違いに注意）。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "各時刻で語彙全体の次単語確率分布を出力する活性化関数",
+          "options": [
+            "'softmax'",
+            "'tanh'",
+            "'sigmoid'",
+            "'linear'"
+          ],
+          "answer": "'softmax'",
+          "explanation": "語彙サイズ `vocab_size` の中から次の1単語を選ぶ多クラス分類であるため、`'softmax'` を用います。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "全ターン列 dialogue_turns から最終ターンを除いた履歴部分を切り出すスライス終端",
+          "options": [
+            "-1",
+            "0",
+            "1",
+            "-2"
+          ],
+          "answer": "-1",
+          "explanation": "Python スライス `dialogue_turns[:-1]` で末尾の応答ターン `dialogue_turns[-1]` を除いた直前までの全履歴ターンを取得します。"
+        }
+      ],
+      "overall_explanation": "HRED は複数ターンの文脈を引き継げる一方、確定的な隠れ状態のみで応答を生成するため「そうですね」「わかりません」のような**ありきたりな応答（Generic / Bland response）に偏りやすい**課題があり、後に潜在変数を導入した VHRED へと発展した文脈も合わせて理解しておくと万全です。"
+    },
+    {
+      "id": "s09_03",
+      "title": "PyTorch による HRED の3階層順伝播（3D→2D展開・Context GRU・Decoder 初期化）",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch で HRED（発話エンコーダ・コンテキストGRU・発話デコーダ）を1つの `nn.Module` として実装したコードである。Keras の `TimeDistributed` の代わりにバッチ軸とターン軸を畳み込んで一括エンコードするテンソル形状変換と、`ctx2dec` によるデコーダ初期化に注意し、空欄 [ ア ] 〜 [ エ ] を埋めよ。",
+      "context_note": "PyTorch の `nn.GRU(..., batch_first=True)` は 3次元テンソル `(N, L, D)` のみを受け付けます。そのため、`(B, M, T_in)` の複数ターン入力をまず `(B * M, T_in)` に reshape して全ターンを一括エンコードし、得られた最終隠れ状態を `(B, M, enc_dim)` に戻してから Context GRU へ渡すのが PyTorch 実装の定石です。",
+      "code_snippet": "import torch\nimport torch.nn as nn\n\nclass HRED(nn.Module):\n    def __init__(self, vocab_size, embed_dim=256, enc_dim=512, ctx_dim=512, dec_dim=512):\n        super().__init__()\n        self.embedding = nn.Embedding(vocab_size, embed_dim, padding_idx=0)\n        # ① 発話レベルエンコーダ (Utterance Encoder)\n        self.utt_encoder = nn.GRU(embed_dim, enc_dim, batch_first=True)\n        # ② セッションレベル文脈RNN (Context RNN)\n        self.context_rnn = nn.GRU(enc_dim, ctx_dim, batch_first=True)\n        # コンテキスト状態からデコーダ初期状態への射影層\n        self.ctx2dec = nn.Linear(ctx_dim, dec_dim)\n        # ③ 発話レベルデコーダ (Utterance Decoder)\n        self.decoder_rnn = nn.GRU(embed_dim, dec_dim, batch_first=True)\n        self.fc_out = nn.Linear(dec_dim, vocab_size)\n\n    def forward(self, history_turns, target_utterance):\n        # history_turns: (B, M, T_in) [バッチサイズ, 履歴ターン数, 1発話の単語数]\n        B, M, T_in = history_turns.shape\n        # バッチ軸とターン軸をまとめて (B * M, T_in) に展開し、発話エンコーダへ一括入力\n        flat_turns = history_turns.reshape([ ア ], T_in)\n        emb_in = self.embedding(flat_turns)               # (B * M, T_in, embed_dim)\n        _, utt_h = self.utt_encoder(emb_in)               # utt_h: (1, B * M, enc_dim)\n\n        # ターン軸を復元して (B, M, enc_dim) に戻し、Context RNN へ入力\n        utt_vecs = utt_h.squeeze(0).reshape(B, [ イ ], -1)\n        _, ctx_h = self.context_rnn(utt_vecs)             # ctx_h: (1, B, ctx_dim)\n\n        # 文脈状態に線形変換 + tanh を適用してデコーダ初期状態を生成\n        dec_init = torch.[ ウ ](self.ctx2dec(ctx_h))       # (1, B, dec_dim)\n\n        # 次発話のデコード（Teacher Forcing）\n        emb_tgt = self.embedding(target_utterance)        # (B, T_out, embed_dim)\n        dec_out, _ = self.decoder_rnn(emb_tgt, [ エ ])    # (B, T_out, dec_dim)\n        logits = self.fc_out(dec_out)                     # (B, T_out, vocab_size)\n        return logits",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "(B, M, T_in) を nn.GRU で一括処理できる2次元 (B * M, T_in) へ変換する第1次元サイズ",
+          "options": [
+            "B * M",
+            "B * T_in",
+            "M * T_in",
+            "B + M"
+          ],
+          "answer": "B * M",
+          "explanation": "バッチ数 `B` と履歴ターン数 `M` を掛け合わせた `B * M` を擬似的なバッチ次元とすることで、ループを使わずに全発話を並列エンコードできます。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "発話ベクトル (B * M, enc_dim) を Context RNN 用の (B, M, enc_dim) へ戻す第2次元サイズ",
+          "options": [
+            "M",
+            "T_in",
+            "B",
+            "1"
+          ],
+          "answer": "M",
+          "explanation": "Context RNN にとっての時系列（ステップ）は「発話のターン数 `M`」なので、`(B, M, enc_dim)` に戻してから入力します。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "self.ctx2dec(ctx_h) の出力をデコーダGRUの初期状態範囲 (-1〜1) に変換する関数",
+          "options": [
+            "tanh",
+            "softmax",
+            "argmax",
+            "flatten"
+          ],
+          "answer": "tanh",
+          "explanation": "原論文の数式 $h_{m+1,0}^{\\text{dec}} = \\tanh(W_0 c_m + b_0)$ に対応する `torch.tanh` を適用します。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "self.decoder_rnn に初期隠れ状態として渡す第2引数",
+          "options": [
+            "dec_init",
+            "ctx_h",
+            "utt_h",
+            "utt_vecs"
+          ],
+          "answer": "dec_init",
+          "explanation": "`self.ctx2dec` と `torch.tanh` でデコーダ次元 `(1, B, dec_dim)` へ変換済みの `dec_init` を渡します。"
+        }
+      ],
+      "overall_explanation": "PyTorch で階層型RNN（HRED 等）を読む・書く最大のカギはテンソル形状の追跡です。「`(B, M, T_in)` → `reshape(B*M, T_in)` → Utterance GRU → `reshape(B, M, -1)` → Context GRU → `tanh(ctx2dec(ctx_h))` → Decoder GRU」という形状リレーを押さえておけば初見コードでも確実に読めます。"
+    }
+  ]
+}

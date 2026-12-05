@@ -1,0 +1,233 @@
+{
+  "chapter": "第1章：VGG（VGG16 / VGG19）",
+  "questions": [
+    {
+      "id": "s01_01",
+      "title": "VGG16の畳み込みブロック構成と3×3フィルタの統一設計",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "VGG16の特徴抽出部（Block 1〜Block 5）を Keras Functional API で実装したコードである。入力サイズは (224, 224, 3) とする。原論文のアーキテクチャおよび keras.applications.VGG16 の実装に基づき、空欄 [ ア ] 〜 [ エ ] に入る最も適切な記述を選べ。",
+      "context_note": "VGG16は「畳み込み13層＋全結合3層＝計16層」のモデルです。畳み込み層はすべて 3×3 カーネル・ストライド1・サイズ維持で統一され、5つのブロック（各ブロック末尾に 2×2 MaxPooling）で構成されます。チャンネル数はブロックごとに倍増しますが、512 で頭打ちになります。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef vgg16_feature_extractor(inputs):\n    # Block 1: 畳み込み2層 (224x224 -> 112x112)\n    x = layers.Conv2D(64, (3, 3), activation='relu', padding='same')(inputs)\n    x = layers.Conv2D(64, (3, 3), activation='relu', padding='same')(x)\n    x = layers.MaxPooling2D((2, 2), strides=(2, 2))(x)\n\n    # Block 2: 畳み込み2層 (112x112 -> 56x56)\n    x = layers.Conv2D(128, (3, 3), activation='relu', padding='same')(x)\n    x = layers.Conv2D(128, (3, 3), activation='relu', padding='same')(x)\n    x = layers.MaxPooling2D((2, 2), strides=(2, 2))(x)\n\n    # Block 3: 畳み込み [ ア ] 層 (56x56 -> 28x28)\n    for _ in range([ ア ]):\n        x = layers.Conv2D(256, ([ イ ], [ イ ]), activation='relu', padding=[ ウ ])(x)\n    x = layers.MaxPooling2D((2, 2), strides=(2, 2))(x)\n\n    # Block 4: 畳み込み3層 (28x28 -> 14x14)\n    for _ in range(3):\n        x = layers.Conv2D(512, (3, 3), activation='relu', padding='same')(x)\n    x = layers.MaxPooling2D((2, 2), strides=(2, 2))(x)\n\n    # Block 5: 畳み込み3層 (14x14 -> 7x7)\n    for _ in range(3):\n        x = layers.Conv2D([ エ ], (3, 3), activation='relu', padding='same')(x)\n    x = layers.MaxPooling2D((2, 2), strides=(2, 2))(x)\n    return x",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "VGG16 の Block 3 における畳み込み層の繰り返し回数",
+          "options": [
+            "2",
+            "3",
+            "4",
+            "5"
+          ],
+          "answer": "3",
+          "explanation": "VGG16 の畳み込み層数は Block 1〜5 で「2, 2, 3, 3, 3」（合計13層）です。なお VGG19 は「2, 2, 4, 4, 4」（合計16層＋全結合3層＝19層）になります。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "VGG の全畳み込み層で統一採用されている最小限のカーネルサイズ",
+          "options": [
+            "1",
+            "3",
+            "5",
+            "7"
+          ],
+          "answer": "3",
+          "explanation": "VGG最大の設計思想は、AlexNet の 11×11 や 5×5 といった大きなフィルタを廃し、上下左右・中心を捉えられる最小サイズである 3×3 フィルタを重ねる点にあります。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "畳み込みの前後で特徴マップの縦横サイズを保つ padding 指定",
+          "options": [
+            "'same'",
+            "'valid'",
+            "'causal'",
+            "1"
+          ],
+          "answer": "'same'",
+          "explanation": "VGGでは空間解像度の縮小を MaxPooling2D のみで行い、畳み込み層ではサイズを変えないため、Keras では `padding='same'` を指定します。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "Block 5 の Conv2D に指定する出力チャンネル数（filters）",
+          "options": [
+            "256",
+            "512",
+            "1024",
+            "2048"
+          ],
+          "answer": "512",
+          "explanation": "チャンネル数は 64 → 128 → 256 → 512 と倍増しますが、Block 5 でも 1024 には増やさず 512 のまま維持する点が VGG の定番チェックポイントです。"
+        }
+      ],
+      "overall_explanation": "VGG16 のブロック構成「64(×2) → 128(×2) → 256(×3) → 512(×3) → 512(×3)」と、最終的に 224×224 が 2×2 プーリング5回で 7×7（224 ÷ 32 = 7）になる流れは、以降のモデルと比較する基準として最優先で押さえてください。"
+    },
+    {
+      "id": "s01_02",
+      "title": "VGG16の分類ヘッド（Flatten・全結合層・Dropout）と出力形状",
+      "framework": "Keras",
+      "importance": 3,
+      "question": "VGG16 の Block 5 の出力テンソル (None, 7, 7, 512) を受け取り、ImageNet の 1000 クラス分類を行う分類ヘッド部の Keras 実装である。原論文の仕様に基づき、空欄 [ ア ] 〜 [ エ ] に入る記述を選べ。",
+      "context_note": "VGG は GoogLeNet や ResNet と異なり、GlobalAveragePooling を使わず Flatten で 1次元ベクトルに変換したあと、2つの大きな全結合層（4096ユニット）と出力層（1000ユニット）を通します。過学習対策として全結合層の直後に Dropout が入ります。",
+      "code_snippet": "from tensorflow.keras import layers\n\ndef vgg16_classifier_head(x, num_classes=1000):\n    # x の形状: (None, 7, 7, 512) -> 平坦化して (None, 25088) に変換\n    x = layers.[ ア ]()(x)\n\n    # 全結合層1 + Dropout\n    x = layers.Dense([ イ ], activation='relu', name='fc1')(x)\n    x = layers.Dropout([ ウ ])(x)\n\n    # 全結合層2 + Dropout\n    x = layers.Dense([ イ ], activation='relu', name='fc2')(x)\n    x = layers.Dropout([ ウ ])(x)\n\n    # 出力層（多クラス分類の確率出力）\n    outputs = layers.Dense(num_classes, activation=[ エ ], name='predictions')(x)\n    return outputs",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "(None, 7, 7, 512) をそのまま 1列のベクトル (None, 25088) に変換する層",
+          "options": [
+            "Flatten",
+            "GlobalAveragePooling2D",
+            "GlobalMaxPooling2D",
+            "Reshape"
+          ],
+          "answer": "Flatten",
+          "explanation": "VGGでは特徴マップの空間情報を潰さず `Flatten()` で 7×7×512 = 25,088 次元に展開します。なお、この直後の `fc1` だけで約1億個以上のパラメータを占めることが VGG の弱点となり、後の GoogLeNet での GlobalAveragePooling 採用につながりました。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "VGG 原論文で fc1・fc2 に設定されているユニット数",
+          "options": [
+            "512",
+            "1024",
+            "2048",
+            "4096"
+          ],
+          "answer": "4096",
+          "explanation": "VGG の全結合層は `4096 → 4096 → 1000` の3層構成です（AlexNet の全結合部を踏襲しています）。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "VGG 原論文で fc1・fc2 の直後に設定されている Dropout 率",
+          "options": [
+            "0.2",
+            "0.4",
+            "0.5",
+            "0.7"
+          ],
+          "answer": "0.5",
+          "explanation": "VGG では最初の2つの全結合層の後にドロップアウト率 `0.5` を適用します。なお、GoogLeNet のメイン出力直前は `0.4`、補助分類器は `0.7` であり、モデルごとの違いが狙われやすいポイントです。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "1000クラスの多クラス分類で各クラスの確率を出力する活性化関数",
+          "options": [
+            "'relu'",
+            "'sigmoid'",
+            "'softmax'",
+            "'tanh'"
+          ],
+          "answer": "'softmax'",
+          "explanation": "排他的な多クラス分類の出力層では、全クラスの出力合計が1になる `'softmax'` を用います。"
+        }
+      ],
+      "overall_explanation": "VGG の分類ヘッドは「`Flatten()` → `Dense(4096, 'relu')` → `Dropout(0.5)` → `Dense(4096, 'relu')` → `Dropout(0.5)` → `Dense(1000, 'softmax')`」です。VGG16 の総パラメータ約1.38億個の大半が `fc1`（25088×4096）に集中しているという事実は、モデル進化の文脈でも頻出します。"
+    },
+    {
+      "id": "s01_03",
+      "title": "3×3畳み込みの積み重ね（実効受容野）と VGG-C の1×1畳み込み・LRN不採用",
+      "framework": "Keras",
+      "importance": 2,
+      "question": "VGG 論文の設計比較（Config A〜E）に関する実装コードである。3×3畳み込みを連続適用した場合の受容野・パラメータ削減、および Config C で検証された 1×1 畳み込みの役割を踏まえ、空欄 [ ア ] 〜 [ ウ ] を埋めよ。",
+      "context_note": "3×3 畳み込みを 2層重ねると 5×5、3層重ねると 7×7 と同じ実効受容野を持ちつつ、途中に ReLU を挟めるため表現力が上がり、パラメータ数も削減できます（3×3×3=27 < 7×7=49）。また VGG 論文では Config C で 1×1 畳み込みを検証し、Config A-LRN で LRN が精度に寄与しないことを確認して最終モデルでは不採用としました。",
+      "code_snippet": "from tensorflow.keras import layers\n\n# 7x7畳み込み1層と同等の実効受容野を持ちつつ、パラメータ数を抑えるVGGのブロック\ndef vgg_receptive_field_7x7_block(x, filters=256):\n    # 3x3畳み込みを [ ア ] 層連続適用することで、7x7と同等の受容野を得る\n    for _ in range([ ア ]):\n        x = layers.Conv2D(filters, (3, 3), padding='same', activation='relu')(x)\n    return x\n\n# VGG Config C の Block 3: 3x3を2層のあと、受容野を変えずに非線形性を増やす層を追加\ndef vgg_config_c_block3(x):\n    x = layers.Conv2D(256, (3, 3), padding='same', activation='relu')(x)\n    x = layers.Conv2D(256, (3, 3), padding='same', activation='relu')(x)\n    # チャネル間の線形結合 + ReLU による非線形変換を行う畳み込み\n    x = layers.Conv2D(256, ([ イ ], [ イ ]), padding='same', activation='relu')(x)\n    x = layers.MaxPooling2D((2, 2), strides=(2, 2))(x)\n    return x\n\n# VGG論文の検証結果: AlexNetで使われていた正規化手法 [ ウ ] は効果がなく不採用\n# （パラメータとメモリ消費だけが増えるため）",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "3×3畳み込みを何層重ねると 7×7 畳み込み1層と同じ実効受容野になるか",
+          "options": [
+            "2",
+            "3",
+            "4",
+            "7"
+          ],
+          "answer": "3",
+          "explanation": "1層目で 3×3、2層目で 5×5、3層目で 7×7 の実効受容野になります。入出力チャンネルを C とすると、7×7 1層は 49C² 個の重みが必要ですが、3×3 を3層なら 3×9C² = 27C² 個と約45%削減できます。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "VGG Config C で受容野を変えずに非線形性を増やすために配置されたカーネルサイズ",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "5"
+          ],
+          "answer": "1",
+          "explanation": "VGG の Config C（16層）では Block 3〜5 の3層目に `1×1` 畳み込みを採用しました。その後の Config D（一般に呼ばれる VGG16）ではそれを `3×3` に置き換えてさらに精度が向上したため、空間的な文脈を捉える `3×3` の優位性が示されました。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "VGG 論文の比較実験（Config A-LRN）で精度向上に寄与せず不採用とされた手法",
+          "options": [
+            "Batch Normalization",
+            "LRN (Local Response Normalization)",
+            "Layer Normalization",
+            "Dropout"
+          ],
+          "answer": "LRN (Local Response Normalization)",
+          "explanation": "VGG 発表時（2014年）は Batch Normalization 登場前で、AlexNet で使われていた LRN（局所応答正規化）の有無が比較されました。結果は精度向上が見られず、計算量・メモリ増のみだったため VGG では採用されませんでした。"
+        }
+      ],
+      "overall_explanation": "VGG 論文の実験的意義（①なぜ3×3を重ねるのか、②Config C の1×1と Config D の3×3の比較、③LRN不採用）は、単なる層構成の暗記に加えて S級でよく問われる論文由来の重要ポイントです。"
+    },
+    {
+      "id": "s01_04",
+      "title": "PyTorch（torchvision方式）による VGG の make_layers と forward 実装",
+      "framework": "PyTorch",
+      "importance": 3,
+      "question": "PyTorch（torchvision.models.vgg 準拠）で設定リスト `cfg` から VGG の特徴抽出部を動的に生成し、分類ヘッドへ接続する実装である。空欄 [ ア ] 〜 [ エ ] に入る最も適切な記述を選べ。",
+      "context_note": "torchvision の VGG 実装では、数値が出力チャンネル数、`'M'` が MaxPool2d を表すリスト `cfg` を `make_layers` 関数でループ処理して `nn.Sequential` を組み立てます。VGG16（Config D）の畳み込み層は 2, 2, 3, 3, 3 層です。",
+      "code_snippet": "import torch\nimport torch.nn as nn\n\n# VGG16 (Config D) の設定リスト\ncfg_vgg16 = [64, 64, 'M', 128, 128, 'M', 256, 256, 256, 'M', 512, 512, 512, 'M', 512, 512, 512, 'M']\n\ndef make_layers(cfg):\n    layers_list = []\n    in_channels = 3\n    for v in cfg:\n        if v == 'M':\n            layers_list += [nn.MaxPool2d(kernel_size=2, stride=2)]\n        else:\n            conv2d = nn.Conv2d(in_channels, v, kernel_size=3, padding=[ ア ])\n            layers_list += [conv2d, nn.ReLU(inplace=True)]\n            [ イ ]\n    return nn.Sequential(*layers_list)\n\nclass VGG(nn.Module):\n    def __init__(self, features, num_classes=1000):\n        super().__init__()\n        self.features = features\n        self.classifier = nn.Sequential(\n            nn.Linear([ ウ ], 4096),\n            nn.ReLU(True),\n            nn.Dropout(p=0.5),\n            nn.Linear(4096, 4096),\n            nn.ReLU(True),\n            nn.Dropout(p=0.5),\n            nn.Linear(4096, num_classes),\n        )\n\n    def forward(self, x):\n        x = self.features(x)\n        x = torch.flatten(x, [ エ ])\n        x = self.classifier(x)\n        return x",
+      "blanks": [
+        {
+          "label": "[ ア ]",
+          "prompt": "kernel_size=3 で特徴マップの縦横サイズを変えないための padding 値",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "answer": "1",
+          "explanation": "PyTorch の `nn.Conv2d`（デフォルト `stride=1`）で `kernel_size=3` の入出力サイズを一致させるには `padding=1` を指定します。"
+        },
+        {
+          "label": "[ イ ]",
+          "prompt": "次の畳み込み層へチャンネル数を引き継ぐための変数更新処理",
+          "options": [
+            "in_channels = v",
+            "v = in_channels",
+            "in_channels += v",
+            "in_channels *= 2"
+          ],
+          "answer": "in_channels = v",
+          "explanation": "今回の `Conv2d` の出力チャンネル数 `v` が、次の `Conv2d` の入力チャンネル数になるため、ループの最後で `in_channels = v` に更新します。"
+        },
+        {
+          "label": "[ ウ ]",
+          "prompt": "224×224 入力が 5回の MaxPool2d を通過したあとの nn.Linear 入力特徴量数",
+          "options": [
+            "512",
+            "512 * 7 * 7",
+            "512 * 14 * 14",
+            "256 * 7 * 7"
+          ],
+          "answer": "512 * 7 * 7",
+          "explanation": "224×224 を 2×2（stride=2）で 5回プーリングすると 224 / 2^5 = 7 となり、出力形状は `(N, 512, 7, 7)` になります。これを平坦化すると `512 * 7 * 7`（= 25,088）次元になります。"
+        },
+        {
+          "label": "[ エ ]",
+          "prompt": "バッチサイズ次元を残して (N, 512, 7, 7) を (N, 25088) に変換する start_dim",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "-1"
+          ],
+          "answer": "1",
+          "explanation": "`torch.flatten(x, 1)` で 0番目のバッチ次元 `N` を保持したまま、チャンネル・高さ・幅を1次元に展開します。"
+        }
+      ],
+      "overall_explanation": "PyTorch 公式実装では `make_layers` のようにリストから層を生成する書き方が多用されます。`in_channels = v` の更新忘れや、`512 * 7 * 7` のサイズ計算は実試験のコード読解でも頻出です。"
+    }
+  ]
+}
