@@ -2,6 +2,9 @@ import streamlit as st
 import json
 import os
 import glob
+import io
+import re
+import tokenize
 import requests
 
 # --- ページ設定 ---
@@ -103,6 +106,75 @@ st.markdown(
 QUESTIONS_DIR = "questions"
 PROGRESS_FILE = "progress_s.json"
 GIST_FILENAME = "progress_s.json"
+BLANK_PATTERN = re.compile(r"\[ [ア-ン] \]")
+
+
+# --- 本番モード用：コード内コメントの自動除去 ---
+def strip_comments_for_exam(code: str) -> str:
+    """
+    空欄プレースホルダ（[ ア ] 等）を含まない Python コメント（# ...）を安全に除去する。
+    - 文字列リテラル内の '#' は誤除去しない（tokenize ベース）
+    - 複数行にわたる設問コメントの途中に空欄がある場合、その連続コメントブロック全体を保持する
+    """
+    if not code:
+        return code
+
+    lines = code.splitlines()
+    remove_ranges = {}  # line_idx -> col_start（インラインコメント用）
+    pure_comment_lines = set()
+
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(code).readline))
+        for tok in tokens:
+            if tok.type == tokenize.COMMENT:
+                line_idx = tok.start[0] - 1
+                col_start = tok.start[1]
+                prefix = lines[line_idx][:col_start]
+                if prefix.strip() == "":
+                    pure_comment_lines.add(line_idx)
+                else:
+                    if not BLANK_PATTERN.search(tok.string):
+                        remove_ranges[line_idx] = col_start
+    except tokenize.TokenError:
+        for idx, line in enumerate(lines):
+            if line.lstrip().startswith("#"):
+                pure_comment_lines.add(idx)
+
+    # 連続する単独コメント行をブロック化し、空欄を含むブロックは丸ごと保持する
+    lines_to_drop = set()
+    sorted_pure = sorted(pure_comment_lines)
+    i = 0
+    while i < len(sorted_pure):
+        block = [sorted_pure[i]]
+        while i + 1 < len(sorted_pure) and sorted_pure[i + 1] == sorted_pure[i] + 1:
+            i += 1
+            block.append(sorted_pure[i])
+        has_blank = any(BLANK_PATTERN.search(lines[ln]) for ln in block)
+        if not has_blank:
+            lines_to_drop.update(block)
+        i += 1
+
+    new_lines = []
+    for idx, line in enumerate(lines):
+        if idx in lines_to_drop:
+            continue
+        if idx in remove_ranges:
+            line = line[:remove_ranges[idx]].rstrip()
+        new_lines.append(line)
+
+    # 連続する空行を最大1行に整理し、先頭・末尾の余計な空行を削除
+    cleaned = []
+    prev_blank = True
+    for line in new_lines:
+        is_blank = (line.strip() == "")
+        if is_blank and prev_blank:
+            continue
+        cleaned.append(line)
+        prev_blank = is_blank
+    while cleaned and cleaned[-1].strip() == "":
+        cleaned.pop()
+
+    return "\n".join(cleaned)
 
 
 # --- GitHub Gist 設定の取得 ---
@@ -363,6 +435,13 @@ if st.session_state.get("sync_error"):
 
 st.sidebar.divider()
 
+# 本番モード切替（デフォルトON）
+exam_mode = st.sidebar.toggle(
+    "本番モード（ヒント非表示）",
+    value=True,
+    help="ONにすると採点前のみコード内の # コメント・選択肢の説明・前提ヒントを自動で隠します。採点後は復習用にすべて表示されます。",
+)
+
 # フィルタ設定
 mode = st.sidebar.radio(
     "表示モード",
@@ -490,13 +569,20 @@ else:
 
 st.divider()
 
+# 採点状態とヒント非表示フラグの判定
+blanks = current_q.get("blanks", [])
+q_status = st.session_state.graded.get(q_id)  # None | "graded" | "revealed"
+is_locked = q_status is not None
+hide_hints = exam_mode and (not is_locked)
+
 # --- ヘッダー（進捗・メタ情報・復習チェック） ---
 col_h1, col_h2, col_h3 = st.columns([2.5, 3.5, 2.0])
 with col_h1:
     st.markdown(f"**問題 {st.session_state.q_index + 1} / {total_q}**　`{q_id}`")
 with col_h2:
     status_badge = "✅ 完答済" if is_solved else "⬜ 未完答"
-    st.markdown(f"**FW:** `{fw}`　|　**重要度:** `{importance_stars(imp)}`　|　{status_badge}")
+    mode_badge = "🎯 本番モード" if exam_mode else "📖 学習モード"
+    st.markdown(f"**FW:** `{fw}`　|　**重要度:** `{importance_stars(imp)}`　|　{status_badge}　|　{mode_badge}")
 with col_h3:
     st.checkbox(
         "復習リストに入れる",
@@ -512,9 +598,9 @@ if current_q.get("title"):
 
 st.info(current_q.get("question", ""))
 
-# 論文・アーキテクチャ前提メモ（任意）
-if current_q.get("context_note"):
-    with st.expander("📌 論文・構造の前提ヒントを見る（詰まったとき用）"):
+# 論文・アーキテクチャ前提メモ（本番モードの採点前は非表示、採点後または学習モードでは表示）
+if current_q.get("context_note") and (not hide_hints):
+    with st.expander("📌 論文・構造の前提ヒントを見る（復習・詰まったとき用）"):
         st.markdown(current_q["context_note"])
 
 # 実装コードと解答欄の配置
@@ -530,14 +616,16 @@ if has_code:
         # 「自動」モードのときのみ、スマホ横画面(<=1024px)で上下配置にするCSSマーカーを付与
         if layout_mode == "自動（スマホ縦横は上下／PCは左右）":
             st.markdown('<span class="code-ans-marker"></span>', unsafe_allow_html=True)
-        st.markdown("##### 実装コード")
-        st.code(current_q["code_snippet"], language="python")
+        if hide_hints:
+            st.markdown("##### 実装コード（本番モード：コメント非表示）")
+            display_code = strip_comments_for_exam(current_q["code_snippet"])
+        else:
+            code_heading = "##### 実装コード（復習用：コメント表示中）" if exam_mode else "##### 実装コード"
+            st.markdown(code_heading)
+            display_code = current_q["code_snippet"]
+        st.code(display_code, language="python")
 
 # --- 解答入力エリア ---
-blanks = current_q.get("blanks", [])
-q_status = st.session_state.graded.get(q_id)  # None | "graded" | "revealed"
-is_locked = q_status is not None
-
 with col_ans:
     st.markdown("##### 空欄の解答を選択")
     user_answers = {}
@@ -546,10 +634,11 @@ with col_ans:
         for idx, b in enumerate(blanks):
             label = b["label"]
             prompt_text = b.get("prompt", f"空欄 {label} に入る記述")
+            radio_label = f"**{label}**" if hide_hints else f"**{label}** ：{prompt_text}"
             options = b["options"]
             radio_key = f"ans_{q_id}_{idx}"
             user_answers[idx] = st.radio(
-                f"**{label}** ：{prompt_text}",
+                radio_label,
                 options,
                 index=None,
                 key=radio_key,
