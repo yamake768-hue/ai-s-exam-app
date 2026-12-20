@@ -7,7 +7,7 @@ import requests
 # --- ページ設定 ---
 st.set_page_config(page_title="AI実装検定S級 実装対策アプリ", layout="wide")
 
-# --- カスタムCSS（ライト画面内でもくすみにくい高コントラスト・ダーク配色） ---
+# --- カスタムCSS（高コントラスト・ダーク配色 ＋ スマホ横画面での上下レイアウト対応） ---
 st.markdown(
     """
     <style>
@@ -76,6 +76,25 @@ st.markdown(
     div[data-testid="stCode"] .token.punctuation {
         color: #eef2f6 !important;
     }
+
+    /* スマホ縦・横画面（幅1024px以下）では実装コードと選択肢を自動で上下配置にする */
+    @media (max-width: 1024px) {
+        div[data-testid="stHorizontalBlock"]:has(.code-ans-marker) {
+            flex-direction: column !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.code-ans-marker) > div[data-testid="stColumn"],
+        div[data-testid="stHorizontalBlock"]:has(.code-ans-marker) > div[data-testid="column"] {
+            width: 100% !important;
+            flex: 1 1 100% !important;
+            min-width: 100% !important;
+        }
+        div[data-testid="stCode"] pre,
+        div[data-testid="stCodeBlock"] pre,
+        .stCode pre {
+            font-size: 0.84rem !important;
+            line-height: 1.5 !important;
+        }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -124,7 +143,6 @@ def _load_from_gist(token, gist_id):
     files = resp.json().get("files", {})
     file_obj = files.get(GIST_FILENAME)
     if not file_obj and files:
-        # ファイル名が異なる場合でも先頭ファイルを読むフォールバック
         file_obj = next(iter(files.values()))
     if file_obj and file_obj.get("content"):
         return json.loads(file_obj["content"])
@@ -364,6 +382,11 @@ imp_filter = st.sidebar.selectbox(
     on_change=reset_index,
 )
 
+layout_mode = st.sidebar.selectbox(
+    "コードと選択肢の配置",
+    ["自動（スマホ縦横は上下／PCは左右）", "常に上下（コードの下に選択肢）", "常に左右（PC向け）"],
+)
+
 st.sidebar.divider()
 
 if st.sidebar.button("問題・履歴を再読み込み", use_container_width=True):
@@ -494,16 +517,19 @@ if current_q.get("context_note"):
     with st.expander("📌 論文・構造の前提ヒントを見る（詰まったとき用）"):
         st.markdown(current_q["context_note"])
 
-# 実装コード（広め）と解答欄（コンパクト）を 2.2 : 1.0 で配置
+# 実装コードと解答欄の配置
 has_code = bool(current_q.get("code_snippet"))
-if has_code:
+if has_code and layout_mode != "常に上下（コードの下に選択肢）":
     col_code, col_ans = st.columns([2.2, 1.0], gap="medium")
 else:
-    col_code = None
+    col_code = st.container() if has_code else None
     col_ans = st.container()
 
 if has_code:
     with col_code:
+        # 「自動」モードのときのみ、スマホ横画面(<=1024px)で上下配置にするCSSマーカーを付与
+        if layout_mode == "自動（スマホ縦横は上下／PCは左右）":
+            st.markdown('<span class="code-ans-marker"></span>', unsafe_allow_html=True)
         st.markdown("##### 実装コード")
         st.code(current_q["code_snippet"], language="python")
 
